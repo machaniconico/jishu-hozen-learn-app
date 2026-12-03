@@ -115,6 +115,7 @@ export const EXAM_OVERVIEW = {
 /** レッスン id → 公式出題範囲の該当サブ項目（おおむねの対応） */
 export const LESSON_SYLLABUS_HINT: Record<string, string> = {
   // seisan-kihon ── 生産の基礎知識
+  "tpm-overview": "TPM の概念・目的（5つのゼロ・3現主義）",
   "5s": "5S（整理・整頓・清掃・清潔・しつけ）",
   "anzen-eisei": "安全衛生（KYT・ハインリッヒの法則・リスクの考え方）",
   "hyojun-sagyou": "標準作業・作業標準",
@@ -168,6 +169,7 @@ export const LESSON_SYLLABUS_HINT: Record<string, string> = {
   "ie-methods": "IE手法（工程分析・ワークサンプリング・標準時間）",
   "g1-fmea-fta": "FMEA・FTA",
   "g1-reliability-block": "信頼性ブロック図（直列・並列）",
+  "g1-new-qc-7-tools": "新QC七つ道具・品質保全（QAマトリクス）",
 
   // setsubi-hozen ── 保全の基礎知識
   "kikai-yousou": "機械要素（ねじ・軸・軸受・歯車・伝動）",
@@ -177,11 +179,13 @@ export const LESSON_SYLLABUS_HINT: Record<string, string> = {
   "g2-bearings": "機械要素（軸受：すべり軸受・ころがり軸受）",
   "g2-pneumatics": "空気圧（コンプレッサ・FRL・シリンダ・弁）",
   "g2-hydraulics": "油圧（パスカルの原理・ポンプ・弁・作動油）",
+  "g2-measurement-drawing": "検査・測定・図面の見方（ノギス・マイクロメータ・第三角法・公差）",
   "shindan": "設備診断技術（振動・温度・油分析）",
   "plc-sequence": "電気（シーケンス制御・PLC・ラダー図）",
   "g1-maintenance-types": "保全方式（BM・PM・CBM・CM・MP）",
   "g1-vibration-thermo": "設備診断技術（振動診断・サーモグラフィ・傾向管理）",
   "g1-reliability-engineering": "信頼性・保全性（バスタブ曲線・冗長化・フェールセーフ）",
+  "g1-motor-inverter-safety": "電気（三相誘導電動機・インバータ・保護機器・LOTO）",
 };
 
 export function getLessonSyllabusHint(lessonId: string): string | undefined {

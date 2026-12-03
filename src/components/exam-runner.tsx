@@ -25,6 +25,8 @@ interface ExamRunnerProps {
   recordResult?: boolean;
   /** show subject-by-subject 足切り judgement (true for full mock exams) */
   showSubjectBreakdown?: boolean;
+  /** true = show immediate right/wrong & explanation after each answer (quiz practice mode) */
+  instantFeedback?: boolean;
   onExit?: () => void;
   /** called when the user wants a fresh randomized run */
   onRestart?: () => void;
@@ -43,29 +45,37 @@ function fmtTime(sec: number): string {
 }
 
 export function ExamRunner({
-  questions,
+  questions: initialQuestions,
   grade,
   timeLimitSec,
   title,
   examId,
   recordResult = true,
   showSubjectBreakdown = true,
+  instantFeedback = false,
   onExit,
   onRestart,
   onFinish,
 }: ExamRunnerProps) {
-  const total = questions.length;
+  const [activeQuestions, setActiveQuestions] = useState<BankQuestion[]>(initialQuestions);
+  const [runTitle, setRunTitle] = useState(title);
+  const [isRetryWrongRun, setIsRetryWrongRun] = useState(false);
+
+  const total = activeQuestions.length;
   const [answers, setAnswers] = useState<(number | null)[]>(() => Array(total).fill(null));
+  const [flags, setFlags] = useState<boolean[]>(() => Array(total).fill(false));
   const [cur, setCur] = useState(0);
   const [finished, setFinished] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [streak, setStreak] = useState(0);
   const startRef = useRef<number>(Date.now());
   const [elapsed, setElapsed] = useState(0);
   const finishedRef = useRef(false);
   const topRef = useRef<HTMLDivElement>(null);
   const [result_, setResult_] = useState<ExamResult | null>(null);
 
-  const remaining = timeLimitSec != null ? Math.max(0, timeLimitSec - elapsed) : null;
+  const effectiveLimit = isRetryWrongRun ? null : timeLimitSec;
+  const remaining = effectiveLimit != null ? Math.max(0, effectiveLimit - elapsed) : null;
 
   const finish = useCallback(() => {
     if (finishedRef.current) return;
@@ -75,7 +85,7 @@ export function ExamRunner({
     const bySub: Record<string, { correct: number; total: number }> = {};
     const wrongIds: string[] = [];
     let correct = 0;
-    questions.forEach((q, i) => {
+    activeQuestions.forEach((q, i) => {
       const ok = answers[i] === q.answer;
       if (ok) correct++;
       else wrongIds.push(q.id);
@@ -104,19 +114,30 @@ export function ExamRunner({
       correct,
       total,
       percent,
-      durationSec: timeLimitSec != null ? Math.min(secs, timeLimitSec) : secs,
+      durationSec: effectiveLimit != null ? Math.min(secs, effectiveLimit) : secs,
       passed,
       subjects,
       wrongIds,
     };
-    if (recordResult) saveExamResult(result);
-    logAnswers(questions.map((q, i) => ({ id: q.id, correct: answers[i] === q.answer })));
-    onFinish?.(result);
+    if (recordResult && !isRetryWrongRun) saveExamResult(result);
+    logAnswers(activeQuestions.map((q, i) => ({ id: q.id, correct: answers[i] === q.answer })));
+    if (!isRetryWrongRun) onFinish?.(result);
     setResult_(result);
     setFinished(true);
     setElapsed(result.durationSec);
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
-  }, [answers, questions, total, grade, examId, recordResult, showSubjectBreakdown, timeLimitSec, onFinish]);
+  }, [
+    answers,
+    activeQuestions,
+    total,
+    grade,
+    examId,
+    recordResult,
+    isRetryWrongRun,
+    showSubjectBreakdown,
+    effectiveLimit,
+    onFinish,
+  ]);
 
   // timer
   useEffect(() => {
@@ -124,31 +145,93 @@ export function ExamRunner({
     const id = setInterval(() => {
       const e = Math.round((Date.now() - startRef.current) / 1000);
       setElapsed(e);
-      if (timeLimitSec != null && e >= timeLimitSec) finish();
+      if (effectiveLimit != null && e >= effectiveLimit) finish();
     }, 1000);
     return () => clearInterval(id);
-  }, [finished, timeLimitSec, finish]);
+  }, [finished, effectiveLimit, finish]);
 
   const answeredCount = answers.filter((a) => a !== null).length;
+  const flaggedCount = flags.filter(Boolean).length;
 
-  const select = (optIdx: number) => {
-    setAnswers((prev) => {
+  const select = useCallback(
+    (optIdx: number) => {
+      if (instantFeedback && answers[cur] !== null) return;
+      setAnswers((prev) => {
+        const next = [...prev];
+        next[cur] = optIdx;
+        return next;
+      });
+      if (instantFeedback) {
+        const isCorrect = optIdx === activeQuestions[cur].answer;
+        setStreak((s) => (isCorrect ? s + 1 : 0));
+      }
+    },
+    [instantFeedback, answers, cur, activeQuestions]
+  );
+
+  const toggleFlag = useCallback(() => {
+    setFlags((prev) => {
       const next = [...prev];
-      next[cur] = optIdx;
+      next[cur] = !next[cur];
       return next;
     });
-  };
+  }, [cur]);
 
-  const goto = (i: number) => {
-    setCur(Math.max(0, Math.min(total - 1, i)));
-    setShowGrid(false);
-    requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
-  };
+  const goto = useCallback(
+    (i: number) => {
+      setCur(Math.max(0, Math.min(total - 1, i)));
+      setShowGrid(false);
+      requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
+    },
+    [total]
+  );
 
-  const attemptFinish = () => {
+  const attemptFinish = useCallback(() => {
     const left = total - answeredCount;
     if (left > 0 && !confirm(`未回答が ${left} 問あります。このまま採点しますか？`)) return;
     finish();
+  }, [total, answeredCount, finish]);
+
+  // keyboard shortcuts
+  useEffect(() => {
+    if (finished) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "1" || k === "a") select(0);
+      else if (k === "2" || k === "b") select(1);
+      else if (k === "3" || k === "c") select(2);
+      else if (k === "4" || k === "d") select(3);
+      else if (k === "f") toggleFlag();
+      else if (k === "arrowleft" && cur > 0) goto(cur - 1);
+      else if ((k === "arrowright" || k === "enter") && cur < total - 1) {
+        if (k === "enter" && answers[cur] === null) return;
+        goto(cur + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [finished, cur, total, answers, select, toggleFlag, goto]);
+
+  const retryWrongOnly = () => {
+    if (!result_) return;
+    const wrongSet = new Set(result_.wrongIds);
+    const wrongQs = activeQuestions.filter((q) => wrongSet.has(q.id));
+    if (wrongQs.length === 0) return;
+    setActiveQuestions(wrongQs);
+    setRunTitle(`間違い問題リベンジ（${wrongQs.length}問）`);
+    setIsRetryWrongRun(true);
+    setAnswers(Array(wrongQs.length).fill(null));
+    setFlags(Array(wrongQs.length).fill(false));
+    setCur(0);
+    setStreak(0);
+    setFinished(false);
+    setResult_(null);
+    finishedRef.current = false;
+    startRef.current = Date.now();
+    setElapsed(0);
+    requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
   };
 
   // ---------------------------------------------------------------- results
@@ -156,19 +239,24 @@ export function ExamRunner({
     return (
       <ExamResultView
         result={result_}
-        questions={questions}
+        questions={activeQuestions}
         answers={answers}
-        title={title}
-        showSubjectBreakdown={showSubjectBreakdown}
+        flags={flags}
+        grade={grade}
+        title={runTitle}
+        showSubjectBreakdown={showSubjectBreakdown && !isRetryWrongRun}
         onExit={onExit}
         onRestart={onRestart}
+        onRetryWrong={result_.wrongIds.length > 0 ? retryWrongOnly : undefined}
         topRef={topRef}
       />
     );
   }
 
   // ---------------------------------------------------------------- running
-  const q = questions[cur];
+  const q = activeQuestions[cur];
+  const currentAns = answers[cur];
+  const isRevealed = instantFeedback && currentAns !== null;
   const timeCritical = remaining != null && remaining <= 60;
 
   return (
@@ -177,10 +265,17 @@ export function ExamRunner({
       <div className="sticky top-14 z-30 -mx-4 px-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 mb-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-gray-500 truncate">{title}</p>
-            <p className="text-sm font-bold text-gray-100">
-              第 <span className="text-amber-400">{cur + 1}</span> / {total} 問
-            </p>
+            <p className="text-xs text-gray-500 truncate">{runTitle}</p>
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-bold text-gray-100">
+                第 <span className="text-amber-400">{cur + 1}</span> / {total} 問
+              </p>
+              {instantFeedback && streak >= 2 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold">
+                  🔥 {streak}連続正解
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {remaining != null && (
@@ -193,10 +288,24 @@ export function ExamRunner({
               </div>
             )}
             <button
+              type="button"
+              onClick={toggleFlag}
+              title="見直しフラグ (Fキー)"
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                flags[cur]
+                  ? "bg-orange-500/20 border-orange-500 text-orange-300"
+                  : "bg-gray-800 border-gray-700 text-gray-400 hover:text-gray-200"
+              }`}
+            >
+              🚩 {flags[cur] ? "見直し中" : "見直す"}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowGrid((v) => !v)}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 text-gray-300 hover:bg-gray-700"
             >
               一覧 {answeredCount}/{total}
+              {flaggedCount > 0 ? ` · 🚩${flaggedCount}` : ""}
             </button>
           </div>
         </div>
@@ -204,61 +313,122 @@ export function ExamRunner({
           <div className="h-full bg-amber-500 transition-all" style={{ width: `${(answeredCount / total) * 100}%` }} />
         </div>
         {showGrid && (
-          <div className="mt-3 grid grid-cols-10 gap-1.5">
-            {questions.map((_, i) => {
-              const a = answers[i] !== null;
-              return (
-                <button
-                  key={i}
-                  onClick={() => goto(i)}
-                  className={`aspect-square rounded text-[11px] font-bold transition-colors ${
-                    i === cur
-                      ? "bg-amber-500 text-gray-950 ring-2 ring-amber-300"
-                      : a
-                      ? "bg-amber-500/25 text-amber-300 hover:bg-amber-500/40"
-                      : "bg-gray-800 text-gray-500 hover:bg-gray-700"
-                  }`}
-                >
-                  {i + 1}
-                </button>
-              );
-            })}
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-3 text-[11px] text-gray-400">
+              <span>■  amber: 回答済</span>
+              <span>■ gray: 未回答</span>
+              <span>🚩: 見直しフラグ</span>
+            </div>
+            <div className="grid grid-cols-10 gap-1.5 max-h-48 overflow-y-auto pr-1">
+              {activeQuestions.map((_, i) => {
+                const a = answers[i] !== null;
+                const fl = flags[i];
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => goto(i)}
+                    className={`relative aspect-square rounded text-[11px] font-bold transition-colors ${
+                      i === cur
+                        ? "bg-amber-500 text-gray-950 ring-2 ring-amber-300"
+                        : a
+                        ? "bg-amber-500/25 text-amber-300 hover:bg-amber-500/40"
+                        : "bg-gray-800 text-gray-500 hover:bg-gray-700"
+                    } ${fl ? "ring-1 ring-orange-400" : ""}`}
+                  >
+                    {i + 1}
+                    {fl && <span className="absolute -top-1 -right-1 text-[9px]">🚩</span>}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
       {/* question */}
       <div className="mb-6">
-        <div className="flex items-center gap-2 mb-3">
-          <span className="text-xs text-gray-600">{CAT_NAME[q.category]}</span>
-          <span className="text-[10px] text-gray-700">·</span>
-          <span className="text-[10px] text-gray-600">難易度 {"★".repeat(q.difficulty)}</span>
+        <div className="flex items-center gap-2 mb-3 flex-wrap">
+          <span className="px-2 py-0.5 rounded bg-gray-800 text-xs text-gray-300">
+            {CAT_NAME[q.category]}
+          </span>
+          {q.topic && (
+            <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
+              {q.topic}
+            </span>
+          )}
+          <span className="text-xs text-amber-400/80">
+            難易度 {"★".repeat(q.difficulty)}{"☆".repeat(3 - q.difficulty)}
+          </span>
         </div>
-        <p className="text-gray-100 text-[15px] leading-relaxed font-medium mb-5 whitespace-pre-wrap">{q.question}</p>
+
+        <p className="text-gray-100 text-[16px] leading-[1.8] font-medium mb-5 whitespace-pre-wrap">
+          {q.question}
+        </p>
+
         <div className="space-y-2.5">
           {q.options.map((opt, oi) => {
-            const sel = answers[cur] === oi;
+            const sel = currentAns === oi;
+            let cls =
+              "bg-gray-800/60 border-gray-700 text-gray-300 hover:border-gray-500 hover:bg-gray-800";
+            if (isRevealed) {
+              if (oi === q.answer) {
+                cls = "bg-green-500/20 border-green-500 text-green-300 font-semibold";
+              } else if (sel) {
+                cls = "bg-red-500/20 border-red-500 text-red-300";
+              } else {
+                cls = "bg-gray-900/50 border-gray-800 text-gray-500";
+              }
+            } else if (sel) {
+              cls = "bg-amber-500/20 border-amber-500 text-amber-100 font-medium";
+            }
+
             return (
               <button
                 key={oi}
+                type="button"
                 onClick={() => select(oi)}
-                className={`w-full text-left px-4 py-3 rounded-xl border text-sm leading-relaxed transition-colors ${
-                  sel
-                    ? "bg-amber-500/20 border-amber-500 text-amber-100"
-                    : "bg-gray-800/60 border-gray-700 text-gray-300 hover:border-gray-500 hover:bg-gray-800"
-                }`}
+                disabled={isRevealed}
+                className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm leading-relaxed transition-colors ${cls}`}
               >
-                <span className="font-mono mr-2 opacity-60">{String.fromCharCode(65 + oi)}.</span>
+                <span className="font-mono mr-2.5 opacity-60">{String.fromCharCode(65 + oi)}.</span>
                 {opt}
+                {isRevealed && oi === q.answer && (
+                  <span className="ml-2 text-green-400 font-bold">✓ 正解</span>
+                )}
+                {isRevealed && sel && oi !== q.answer && (
+                  <span className="ml-2 text-red-400 font-bold">✕ あなたの解答</span>
+                )}
               </button>
             );
           })}
         </div>
+
+        {/* Instant feedback explanation box */}
+        {isRevealed && (
+          <div
+            className={`mt-4 p-4 rounded-xl border ${
+              currentAns === q.answer
+                ? "bg-green-500/10 border-green-500/35"
+                : "bg-red-500/10 border-red-500/35"
+            }`}
+          >
+            <p
+              className={`text-sm font-bold mb-1.5 ${
+                currentAns === q.answer ? "text-green-400" : "text-red-400"
+              }`}
+            >
+              {currentAns === q.answer ? "🎉 正解！" : "💡 不正解（復習リストに記録されます）"}
+            </p>
+            <p className="text-sm text-gray-200 leading-relaxed">{q.explanation}</p>
+          </div>
+        )}
       </div>
 
       {/* nav */}
       <div className="flex items-center justify-between gap-3">
         <button
+          type="button"
           onClick={() => goto(cur - 1)}
           disabled={cur === 0}
           className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed"
@@ -267,32 +437,38 @@ export function ExamRunner({
         </button>
         {cur < total - 1 ? (
           <button
+            type="button"
             onClick={() => goto(cur + 1)}
-            className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold bg-amber-500 text-gray-950 hover:bg-amber-400"
+            className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold bg-amber-500 text-gray-950 hover:bg-amber-400"
           >
             次の問題 →
           </button>
         ) : (
           <button
+            type="button"
             onClick={attemptFinish}
             className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold bg-green-600 text-white hover:bg-green-500"
           >
-            採点する
+            採点・結果を見る
           </button>
         )}
       </div>
-      <div className="mt-4 text-center">
-        <button onClick={attemptFinish} className="text-xs text-gray-500 hover:text-gray-300 underline">
-          ここで終了して採点する
-        </button>
-        {onExit && (
-          <>
-            <span className="mx-2 text-gray-700">·</span>
-            <button onClick={onExit} className="text-xs text-gray-500 hover:text-gray-300 underline">
-              中断する
-            </button>
-          </>
-        )}
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+        <span className="hidden sm:inline">ショートカット: 1〜4で選択 / Fで見直しフラグ / ←→で移動</span>
+        <div>
+          <button type="button" onClick={attemptFinish} className="hover:text-gray-300 underline">
+            ここで終了して採点する
+          </button>
+          {onExit && (
+            <>
+              <span className="mx-2 text-gray-700">·</span>
+              <button type="button" onClick={onExit} className="hover:text-gray-300 underline">
+                中断する
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -306,29 +482,58 @@ function ExamResultView({
   result,
   questions,
   answers,
+  flags,
+  grade,
   title,
   showSubjectBreakdown,
   onExit,
   onRestart,
+  onRetryWrong,
   topRef,
 }: {
   result: ExamResult;
   questions: BankQuestion[];
   answers: (number | null)[];
+  flags: boolean[];
+  grade: Grade;
   title: string;
   showSubjectBreakdown: boolean;
   onExit?: () => void;
   onRestart?: () => void;
+  onRetryWrong?: () => void;
   topRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const [filter, setFilter] = useState<"wrong" | "all">("wrong");
+  const [filter, setFilter] = useState<"wrong" | "flagged" | "all">(
+    result.wrongIds.length > 0 ? "wrong" : "all"
+  );
   const wrongSet = useMemo(() => new Set(result.wrongIds), [result.wrongIds]);
+  const flaggedCount = flags.filter(Boolean).length;
+
   const shown = questions
     .map((q, i) => ({ q, i }))
-    .filter(({ q }) => (filter === "wrong" ? wrongSet.has(q.id) : true));
+    .filter(({ q, i }) => {
+      if (filter === "wrong") return wrongSet.has(q.id);
+      if (filter === "flagged") return flags[i];
+      return true;
+    });
+
+  // Difficulty breakdown
+  const diffStats = useMemo(() => {
+    const map: Record<1 | 2 | 3, { ok: number; total: number }> = {
+      1: { ok: 0, total: 0 },
+      2: { ok: 0, total: 0 },
+      3: { ok: 0, total: 0 },
+    };
+    questions.forEach((q, i) => {
+      map[q.difficulty].total++;
+      if (answers[i] === q.answer) map[q.difficulty].ok++;
+    });
+    return map;
+  }, [questions, answers]);
 
   const pass = result.passed;
   const failedSubjects = result.subjects.filter((s) => !s.passed);
+  const avgSec = result.total > 0 ? Math.round(result.durationSec / result.total) : 0;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-8" ref={topRef}>
@@ -347,36 +552,76 @@ function ExamResultView({
           <span className="text-2xl text-gray-400 ml-1">%</span>
         </p>
         <p className="text-sm text-gray-400 mt-2">
-          {result.correct} / {result.total} 問正解 · 所要 {fmtTime(result.durationSec)}
+          {result.correct} / {result.total} 問正解 · 所要 {fmtTime(result.durationSec)}（平均 {avgSec}秒/問）
         </p>
         <p className="text-xs text-gray-500 mt-2">
           判定基準: 全体 {PASS_LINE}% 以上
           {showSubjectBreakdown ? ` ＋ 各科目 ${SUBJECT_PASS_LINE}% 以上（足切り）` : ""}
         </p>
         {!pass && failedSubjects.length > 0 && (
-          <p className="text-xs text-red-400 mt-2">
+          <p className="text-xs text-red-400 mt-2 font-semibold">
             足切り: {failedSubjects.map((s) => CAT_NAME[s.category]).join("・")} が基準未満
           </p>
         )}
       </div>
 
+      {/* difficulty breakdown */}
+      <div className="grid grid-cols-3 gap-2.5 mb-6">
+        {([
+          { d: 1 as const, label: "★ 基礎" },
+          { d: 2 as const, label: "★★ 標準" },
+          { d: 3 as const, label: "★★★ 応用" },
+        ]).map(({ d, label }) => {
+          const st = diffStats[d];
+          const pct = st.total > 0 ? Math.round((st.ok / st.total) * 100) : null;
+          return (
+            <div key={d} className="rounded-xl border border-gray-800 bg-gray-900 p-3.5 text-center">
+              <p className="text-xs text-amber-400 font-semibold mb-1">{label}</p>
+              <p className="text-xl font-extrabold text-gray-100 tabular-nums">
+                {pct != null ? `${pct}%` : "—"}
+              </p>
+              <p className="text-[11px] text-gray-500">
+                {st.total > 0 ? `${st.ok}/${st.total}問` : "出題なし"}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+
       {/* subject breakdown */}
       {showSubjectBreakdown && result.subjects.length > 0 && (
         <div className="mb-6 rounded-2xl border border-gray-800 bg-gray-900 p-5">
-          <h3 className="text-sm font-bold text-gray-200 mb-4">科目別スコア</h3>
-          <div className="space-y-3">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-bold text-gray-200">科目別スコア（足切りライン 50%）</h3>
+          </div>
+          <div className="space-y-3.5">
             {result.subjects.map((s) => (
               <div key={s.category}>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="text-gray-300">{CAT_NAME[s.category]}</span>
-                  <span className={s.passed ? "text-gray-400" : "text-red-400 font-semibold"}>
-                    {s.correct}/{s.total}（{s.percent}%）{s.passed ? "" : " ⚠ 足切り"}
-                  </span>
+                <div className="flex items-center justify-between text-xs mb-1 gap-2">
+                  <span className="text-gray-300 font-medium">{CAT_NAME[s.category]}</span>
+                  <div className="flex items-center gap-2">
+                    <span className={s.passed ? "text-gray-400" : "text-red-400 font-bold"}>
+                      {s.correct}/{s.total}（{s.percent}%）{s.passed ? "" : " ⚠ 足切り"}
+                    </span>
+                    {!s.passed && (
+                      <Link
+                        href={`/learn/${grade}/${s.category}`}
+                        className="text-[11px] text-amber-400 hover:underline"
+                      >
+                        テキスト復習 →
+                      </Link>
+                    )}
+                  </div>
                 </div>
-                <div className="h-2 rounded-full bg-gray-800 overflow-hidden">
+                <div className="relative h-2.5 rounded-full bg-gray-800 overflow-hidden">
                   <div
                     className={`h-full transition-all ${s.passed ? "bg-green-500" : "bg-red-500"}`}
                     style={{ width: `${s.percent}%` }}
+                  />
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-amber-400/70"
+                    style={{ left: `${SUBJECT_PASS_LINE}%` }}
+                    title="足切りライン 50%"
                   />
                 </div>
               </div>
@@ -387,47 +632,72 @@ function ExamResultView({
 
       {/* actions */}
       <div className="flex flex-wrap gap-3 mb-8">
+        {onRetryWrong && (
+          <button
+            type="button"
+            onClick={onRetryWrong}
+            className="flex-1 min-w-[160px] px-4 py-3 rounded-xl text-sm font-bold bg-orange-600 text-white hover:bg-orange-500"
+          >
+            間違えた {result.wrongIds.length}問を今すぐ再挑戦
+          </button>
+        )}
         {onRestart && (
           <button
+            type="button"
             onClick={onRestart}
-            className="flex-1 min-w-[140px] px-4 py-3 rounded-xl text-sm font-bold bg-amber-500 text-gray-950 hover:bg-amber-400"
+            className="flex-1 min-w-[150px] px-4 py-3 rounded-xl text-sm font-bold bg-amber-500 text-gray-950 hover:bg-amber-400"
           >
             もう一度（新しい問題）
           </button>
         )}
         <Link
           href="/review"
-          className="flex-1 min-w-[140px] px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-200 hover:bg-gray-700 text-center"
+          className="px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-200 hover:bg-gray-700 text-center"
         >
-          間違えた問題を復習 →
+          復習リスト →
         </Link>
         {onExit && (
-          <button onClick={onExit} className="px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-400 hover:bg-gray-700">
+          <button
+            type="button"
+            onClick={onExit}
+            className="px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-400 hover:bg-gray-700"
+          >
             設定に戻る
           </button>
         )}
       </div>
 
       {/* review list */}
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-bold text-gray-200">解答の確認</h3>
+      <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+        <h3 className="text-sm font-bold text-gray-200">解答と詳細解説</h3>
         <div className="flex gap-1 text-xs">
           <button
+            type="button"
             onClick={() => setFilter("wrong")}
-            className={`px-2.5 py-1 rounded ${filter === "wrong" ? "bg-red-500/20 text-red-300" : "text-gray-500 hover:text-gray-300"}`}
+            className={`px-2.5 py-1 rounded ${filter === "wrong" ? "bg-red-500/20 text-red-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
           >
             間違いのみ（{result.wrongIds.length}）
           </button>
+          {flaggedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilter("flagged")}
+              className={`px-2.5 py-1 rounded ${filter === "flagged" ? "bg-orange-500/20 text-orange-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
+            >
+              🚩 見直し（{flaggedCount}）
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => setFilter("all")}
-            className={`px-2.5 py-1 rounded ${filter === "all" ? "bg-amber-500/20 text-amber-300" : "text-gray-500 hover:text-gray-300"}`}
+            className={`px-2.5 py-1 rounded ${filter === "all" ? "bg-amber-500/20 text-amber-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
           >
             すべて（{result.total}）
           </button>
         </div>
       </div>
       {shown.length === 0 ? (
-        <p className="text-sm text-green-400 py-6 text-center">間違いはありません。完璧です！</p>
+        <p className="text-sm text-green-400 py-6 text-center">該当する問題はありません。素晴らしい！</p>
       ) : (
         <div className="space-y-3">
           {shown.map(({ q, i }) => {
@@ -435,12 +705,21 @@ function ExamResultView({
             const ok = user === q.answer;
             return (
               <div
-                key={q.id}
+                key={`${q.id}-${i}`}
                 className={`rounded-xl border p-4 ${ok ? "border-gray-800 bg-gray-900/60" : "border-red-500/30 bg-red-500/5"}`}
               >
-                <p className="text-xs text-gray-600 mb-1">
-                  Q{i + 1} · {CAT_NAME[q.category]} · {"★".repeat(q.difficulty)}
-                </p>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <p className="text-xs text-gray-500">
+                    Q{i + 1} · {CAT_NAME[q.category]} {q.topic ? `· ${q.topic}` : ""} · {"★".repeat(q.difficulty)}
+                    {flags[i] && <span className="ml-1.5 text-orange-400">🚩見直し</span>}
+                  </p>
+                  <Link
+                    href={`/learn/${q.grade}/${q.category}`}
+                    className="text-[11px] text-amber-400/80 hover:text-amber-300 hover:underline shrink-0"
+                  >
+                    関連テキスト →
+                  </Link>
+                </div>
                 <p className="text-sm text-gray-100 leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
                 <div className="space-y-1.5 mb-3">
                   {q.options.map((opt, oi) => {
@@ -460,8 +739,8 @@ function ExamResultView({
                   })}
                   {user === null && <p className="text-xs text-gray-600 italic">（未回答）</p>}
                 </div>
-                <p className="text-xs text-gray-400 leading-relaxed bg-gray-950/60 rounded-lg p-2.5 border border-gray-800">
-                  <span className="font-semibold text-gray-300">解説：</span>
+                <p className="text-xs text-gray-300 leading-relaxed bg-gray-950/60 rounded-lg p-3 border border-gray-800">
+                  <span className="font-bold text-amber-400">解説：</span>
                   {q.explanation}
                 </p>
               </div>

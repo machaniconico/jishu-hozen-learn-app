@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useRef, useEffect } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { SearchModal } from "@/components/search-modal";
 
 const TOP_ITEMS = [
   { href: "/", label: "ホーム" },
@@ -46,11 +47,11 @@ const NAV_GROUPS = [
     color: "amber",
     items: [
       { href: "/exam", label: "本番モード（学科模試）" },
-      { href: "/practical", label: "実技（記述）対策" },
+      { href: "/past-exam", label: "予想模擬試験（全6回）" },
+      { href: "/quiz", label: "一問一答・ランダムクイズ" },
       { href: "/calc-drill", label: "計算ドリル" },
-      { href: "/quiz", label: "ランダムクイズ" },
+      { href: "/practical", label: "実技（記述）対策" },
       { href: "/review", label: "復習リスト" },
-      { href: "/past-exam", label: "模擬試験（固定セット）" },
     ],
   },
 ];
@@ -129,21 +130,48 @@ function DropdownGroup({
 export function Navigation() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
 
   return (
+    <>
     <header className="sticky top-0 z-50 bg-gray-900/95 backdrop-blur border-b border-gray-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-14">
           <Link href="/" className="flex items-center gap-2 font-bold text-lg shrink-0">
             <span className="text-2xl">🔧</span>
             <span className="text-amber-400">自主保全士</span>
-            <span className="text-gray-500 text-sm font-medium">Learn</span>
+            <span className="text-gray-500 text-sm font-medium">完全合格テキスト</span>
           </Link>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:border-amber-500/50 hover:text-amber-300 transition-colors"
+              aria-label="テキスト・用語を検索"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <span className="hidden sm:inline">検索・付箋</span>
+              <kbd className="hidden lg:inline px-1.5 py-0.5 text-[10px] bg-gray-900 rounded border border-gray-700 text-gray-500">
+                ⌘K
+              </kbd>
+            </button>
             <ThemeToggle />
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
@@ -265,5 +293,7 @@ export function Navigation() {
         </div>
       )}
     </header>
+    <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+    </>
   );
 }

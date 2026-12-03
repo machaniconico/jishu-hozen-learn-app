@@ -19,6 +19,14 @@ export interface AnswerStat {
   lastSeen: string;
 }
 
+export interface LastLessonRecord {
+  grade: Grade;
+  category: CategoryId;
+  lessonId: string;
+  title: string;
+  visitedAt: string;
+}
+
 export interface UserProgress {
   categories: Record<string, CategoryProgress>;
   pastExamScores?: Record<string, { score: number; total: number; date: string }>;
@@ -32,6 +40,12 @@ export interface UserProgress {
   examDate?: string;
   /** Days the user did any study activity, as YYYY-MM-DD strings. */
   studyDays?: string[];
+  /** Bookmarked lesson ids (付箋). */
+  bookmarks?: string[];
+  /** Personal study notes per lesson id. */
+  lessonNotes?: Record<string, string>;
+  /** Last visited lesson for "Continue reading". */
+  lastLesson?: LastLessonRecord;
 }
 
 function getProgress(): UserProgress {
@@ -336,6 +350,63 @@ export function getStreak(): number {
 
 export function getTotalStudyDays(): number {
   return getStudyDays().length;
+}
+
+// ---------------------------------------------------------------------------
+// Bookmarks (付箋), Lesson Notes, Last Visited Lesson
+// ---------------------------------------------------------------------------
+
+export function getBookmarks(): string[] {
+  return getProgress().bookmarks ?? [];
+}
+
+export function isBookmarked(lessonId: string): boolean {
+  return getBookmarks().includes(lessonId);
+}
+
+export function toggleBookmark(lessonId: string): boolean {
+  const progress = getProgress();
+  const list = new Set(progress.bookmarks ?? []);
+  let added: boolean;
+  if (list.has(lessonId)) {
+    list.delete(lessonId);
+    added = false;
+  } else {
+    list.add(lessonId);
+    added = true;
+  }
+  progress.bookmarks = Array.from(list);
+  saveProgress(progress);
+  return added;
+}
+
+export function getLessonNote(lessonId: string): string {
+  return getProgress().lessonNotes?.[lessonId] ?? "";
+}
+
+export function saveLessonNote(lessonId: string, note: string) {
+  const progress = getProgress();
+  if (!progress.lessonNotes) progress.lessonNotes = {};
+  const trimmed = note.trim();
+  if (trimmed) {
+    progress.lessonNotes[lessonId] = note;
+  } else {
+    delete progress.lessonNotes[lessonId];
+  }
+  saveProgress(progress);
+}
+
+export function recordLastLesson(record: Omit<LastLessonRecord, "visitedAt">) {
+  const progress = getProgress();
+  progress.lastLesson = {
+    ...record,
+    visitedAt: new Date().toISOString(),
+  };
+  saveProgress(progress);
+}
+
+export function getLastLesson(): LastLessonRecord | null {
+  return getProgress().lastLesson ?? null;
 }
 
 // ---------------------------------------------------------------------------

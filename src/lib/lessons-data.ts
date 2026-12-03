@@ -1,6 +1,10 @@
 import type { QuizQuestion } from "@/components/quiz";
+import type { DiagramId } from "@/components/lesson-diagrams";
 import { EXTRA_LESSONS_G2 } from "@/lib/lessons-extra-g2";
 import { EXTRA_LESSONS_G1 } from "@/lib/lessons-extra-g1";
+import { NEW_LESSONS } from "@/lib/lessons-new";
+import { LESSON_ENRICHMENTS_G2 } from "@/lib/lesson-enrichments-g2";
+import { LESSON_ENRICHMENTS_G1 } from "@/lib/lesson-enrichments-g1";
 
 export type Grade = "2" | "1";
 export type CategoryId =
@@ -19,12 +23,30 @@ export interface LessonSection {
     | "warning"
     | "definitions"
     | "table"
-    | "formula";
+    | "formula"
+    | "diagram"
+    | "examTip"
+    | "example"
+    | "caseStudy"
+    | "checklist";
   heading?: string;
   text?: string;
   items?: string[];
   definitions?: { term: string; def: string }[];
   table?: { headers: string[]; rows: string[][] };
+  diagramId?: DiagramId;
+  caption?: string;
+  example?: {
+    problem: string;
+    steps: string[];
+    answer: string;
+  };
+  caseStudy?: {
+    situation: string;
+    cause: string;
+    action: string;
+    result: string;
+  };
 }
 
 export interface Lesson {
@@ -34,6 +56,12 @@ export interface Lesson {
   category: CategoryId;
   grade: Grade;
   order: number;
+  /** 出題頻度・重要度（1: 基本, 2: 頻出, 3: 最重要） */
+  importance?: 1 | 2 | 3;
+  /** 読了目安時間（分） */
+  estimatedMinutes?: number;
+  /** この章で押さえる要点（冒頭サマリー） */
+  keyPoints?: string[];
   sections: LessonSection[];
   quiz?: QuizQuestion[];
 }
@@ -1589,11 +1617,32 @@ const G1_SETSUBI: Lesson[] = [
   },
 ];
 
-export const ALL_LESSONS: Lesson[] = [
+const RAW_LESSONS: Lesson[] = [
   ...G2_SEISAN, ...G2_LOSS, ...G2_JISHU, ...G2_KAIZEN, ...G2_SETSUBI,
   ...G1_SEISAN, ...G1_LOSS, ...G1_JISHU, ...G1_KAIZEN, ...G1_SETSUBI,
   ...EXTRA_LESSONS_G2, ...EXTRA_LESSONS_G1,
+  ...NEW_LESSONS,
 ];
+
+const ALL_ENRICHMENTS = {
+  ...LESSON_ENRICHMENTS_G2,
+  ...LESSON_ENRICHMENTS_G1,
+};
+
+export const ALL_LESSONS: Lesson[] = RAW_LESSONS.map((lesson) => {
+  const enr = ALL_ENRICHMENTS[lesson.id];
+  if (!enr) return lesson;
+  return {
+    ...lesson,
+    importance: lesson.importance ?? enr.importance,
+    estimatedMinutes: lesson.estimatedMinutes ?? enr.estimatedMinutes,
+    keyPoints: lesson.keyPoints ?? enr.keyPoints,
+    sections: [...lesson.sections, ...enr.extraSections],
+    quiz: enr.extraQuiz
+      ? [...(lesson.quiz ?? []), ...enr.extraQuiz]
+      : lesson.quiz,
+  };
+});
 
 export function getLessons(grade: Grade, category: CategoryId): Lesson[] {
   return ALL_LESSONS.filter((l) => l.grade === grade && l.category === category).sort(
