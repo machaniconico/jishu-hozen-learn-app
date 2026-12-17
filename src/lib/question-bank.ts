@@ -29,6 +29,11 @@ export const QUESTION_CATEGORY_MAP: Record<string, CategoryId> = Object.fromEntr
   QUESTION_BANK.map((q) => [q.id, q.category])
 );
 
+/** questionId → grade, used to scope the due-review queue. */
+export const QUESTION_GRADE_MAP: Record<string, Grade> = Object.fromEntries(
+  QUESTION_BANK.map((q) => [q.id, q.grade])
+);
+
 export function getQuestionById(id: string): BankQuestion | undefined {
   return BY_ID.get(id);
 }

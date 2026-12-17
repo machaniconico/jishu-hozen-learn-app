@@ -15,15 +15,9 @@ export function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
   );
 }
 
-const gradeStyles: Record<string, string> = {
-  "2級": "bg-green-500/15 border-green-500/40 text-green-400",
-  "1級": "bg-red-500/15 border-red-500/40 text-red-400",
-  "共通": "bg-amber-500/15 border-amber-500/40 text-amber-400",
-};
-
 export function GradeBadge({ grade }: { grade: "2級" | "1級" | "共通" }) {
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-xs font-semibold ${gradeStyles[grade]}`}>
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border border-line bg-panel text-xs font-semibold text-ink`}>
       {grade}
     </span>
   );

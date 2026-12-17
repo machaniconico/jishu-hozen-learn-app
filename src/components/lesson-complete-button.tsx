@@ -6,6 +6,7 @@ import {
   markLessonComplete,
   unmarkLessonComplete,
 } from "@/lib/progress";
+import { notifyProgressChange, subscribeProgress } from "@/lib/client-state";
 
 interface Props {
   categoryId: string;
@@ -16,7 +17,9 @@ export function LessonCompleteButton({ categoryId, lessonId }: Props) {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    setDone(isLessonComplete(categoryId, lessonId));
+    const refresh = () => setDone(isLessonComplete(categoryId, lessonId));
+    refresh();
+    return subscribeProgress(refresh);
   }, [categoryId, lessonId]);
 
   const toggle = () => {
@@ -27,6 +30,7 @@ export function LessonCompleteButton({ categoryId, lessonId }: Props) {
       markLessonComplete(categoryId, lessonId);
       setDone(true);
     }
+    notifyProgressChange();
   };
 
   return (
@@ -34,8 +38,8 @@ export function LessonCompleteButton({ categoryId, lessonId }: Props) {
       onClick={toggle}
       className={`w-full py-3 rounded-xl font-semibold text-sm transition-colors ${
         done
-          ? "bg-green-500/20 border border-green-500/40 text-green-400 hover:bg-green-500/30"
-          : "bg-amber-600 hover:bg-amber-500 text-white"
+          ? "bg-success/15 border border-success text-success"
+          : "bg-primary hover:bg-primary-hover text-on-primary"
       }`}
     >
       {done ? "✓ 完了済み（クリックで取り消し）" : "このレッスンを完了にする"}

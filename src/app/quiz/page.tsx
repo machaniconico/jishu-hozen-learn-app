@@ -4,6 +4,13 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ExamRunner } from "@/components/exam-runner";
+import { ResumeSessionCard } from "@/components/home-resume-banner";
+import { useStartGuard } from "@/components/use-start-guard";
+import { useResumeParam } from "@/components/use-resume-param";
+import { CategoryIcon } from "@/components/icons";
+import type { ExamSession } from "@/lib/exam-session";
+import { chipClass } from "@/lib/ui";
+import { useOnTargetGradeChange } from "@/lib/client-state";
 import {
   buildPracticeSet,
   getBankQuestions,
@@ -12,7 +19,7 @@ import {
 } from "@/lib/question-bank";
 import type { BankQuestion } from "@/lib/exam-types";
 import { CATEGORIES, type Grade, type CategoryId } from "@/lib/lessons-data";
-import { getAnswerLog } from "@/lib/progress";
+import { getAnswerLog, getTargetGrade } from "@/lib/progress";
 
 const COUNTS = [5, 10, 20, 30] as const;
 
@@ -26,9 +33,15 @@ function QuizPageInner() {
   const [shuffleOpts, setShuffleOpts] = useState(true);
   const [count, setCount] = useState(10);
   const [run, setRun] = useState<BankQuestion[] | null>(null);
+  const [resumed, setResumed] = useState<ExamSession | null>(null);
+  // 同じ問題が選ばれても「もう一度」で ExamRunner を作り直すための通し番号
+  const [runNonce, setRunNonce] = useState(0);
+  const { guard, dialog } = useStartGuard();
+  // 出題中に切り替えても、実行中の演習の級は変えない
+  useOnTargetGradeChange((g) => !run && setGrade(g ?? "all"));
 
   useEffect(() => {
-    const g = searchParams.get("grade");
+    const g = searchParams.get("grade") ?? getTargetGrade();
     const c = searchParams.get("category");
     if (g === "1" || g === "2") setGrade(g);
     if (c && CATEGORIES.some((x) => x.id === c)) setCategory(c as CategoryId);
@@ -44,7 +57,7 @@ function QuizPageInner() {
     return getBankQuestions(filter).length;
   }, [grade, category, difficulty]);
 
-  const start = () => {
+  const startNow = () => {
     const filter: { grade?: Grade; category?: CategoryId; difficulty?: 1 | 2 | 3 } = {};
     if (grade !== "all") filter.grade = grade;
     if (category !== "all") filter.category = category;
@@ -55,87 +68,97 @@ function QuizPageInner() {
       shuffleOptions: shuffleOpts,
     });
     if (picked.length === 0) return;
+    setResumed(null);
     setRun(picked);
+    setRunNonce((n) => n + 1);
     window.scrollTo(0, 0);
   };
 
+  const start = () => guard(startNow);
+
+  useResumeParam("quiz", (session, questions) => {
+    setInstantFeedback(session.instantFeedback);
+    setResumed(session);
+    setRun(questions);
+    setRunNonce((n) => n + 1);
+  });
+
   if (run && run.length > 0) {
+    const runGrade = resumed?.grade ?? (grade === "all" ? run[0].grade : grade);
+    const instant = resumed?.instantFeedback ?? instantFeedback;
     return (
       <ExamRunner
-        key={run.map((q) => q.id).join(",") + String(instantFeedback)}
+        key={runNonce}
+        sessionMode="quiz"
+        initialSession={resumed}
         questions={run}
-        grade={grade === "all" ? run[0].grade : grade}
+        grade={runGrade}
         timeLimitSec={null}
-        title={`${instantFeedback ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`}
+        title={resumed?.title ?? `${instant ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`}
         examId="quiz"
         recordResult={false}
-        showSubjectBreakdown={category === "all"}
-        instantFeedback={instantFeedback}
+        showSubjectBreakdown={new Set(run.map((q) => q.category)).size > 1}
+        instantFeedback={instant}
         onExit={() => {
           setRun(null);
+          setResumed(null);
           window.scrollTo(0, 0);
         }}
-        onRestart={start}
+        onRestart={startNow}
       />
     );
   }
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
-      <h1 className="text-3xl font-extrabold text-amber-400 mb-2">一問一答・ランダムクイズ</h1>
-      <p className="text-gray-400 text-sm mb-1">
+      {dialog}
+      <h1 className="text-2xl sm:text-3xl font-extrabold text-ink mb-2">一問一答・ランダムクイズ</h1>
+      <p className="text-muted text-sm mb-1">
         全{stats.total}問の問題バンクから、級・科目・難易度・優先順を自由に指定して演習。間違えた問題は自動で「復習リスト」に登録されます。
       </p>
-      <p className="text-gray-500 text-xs mb-8">
+      <p className="text-muted text-xs mb-8">
         収録: 合計 {stats.total}問（2級 {stats.byGrade["2"]}問 / 1級 {stats.byGrade["1"]}問）
       </p>
 
-      <div className="space-y-6 p-6 bg-gray-900 rounded-2xl border border-gray-800">
+      <ResumeSessionCard className="mb-6" />
+
+      <div className="space-y-6 p-5 sm:p-6 bg-panel rounded-2xl border border-line">
         {/* Answer mode */}
         <div>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3">解答モード</h3>
+          <h3 className="text-sm font-semibold text-ink mb-3">解答モード</h3>
           <div className="grid sm:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setInstantFeedback(true)}
-              className={`p-3 rounded-xl border text-left transition-colors ${
-                instantFeedback
-                  ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                  : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-              }`}
+              aria-pressed={instantFeedback}
+              className={`${chipClass(instantFeedback)} text-left`}
             >
-              <span className="block text-sm font-bold">⚡ 一問一答（即時解説）</span>
-              <span className="block text-xs opacity-75 mt-0.5">1問解くたびに正誤と解説を表示・連続正解コンボ付き</span>
+              <span className="block text-sm font-bold">一問一答（即時解説）</span>
+              <span className="block text-xs text-muted font-normal mt-0.5">1問解くたびに正誤と解説を表示・連続正解コンボ付き</span>
             </button>
             <button
               type="button"
               onClick={() => setInstantFeedback(false)}
-              className={`p-3 rounded-xl border text-left transition-colors ${
-                !instantFeedback
-                  ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                  : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-              }`}
+              aria-pressed={!instantFeedback}
+              className={`${chipClass(!instantFeedback)} text-left`}
             >
-              <span className="block text-sm font-bold">📝 テスト形式（まとめて採点）</span>
-              <span className="block text-xs opacity-75 mt-0.5">全問解き終えてから採点と解説を確認</span>
+              <span className="block text-sm font-bold">テスト形式（まとめて採点）</span>
+              <span className="block text-xs text-muted font-normal mt-0.5">全問解き終えてから採点と解説を確認</span>
             </button>
           </div>
         </div>
 
         {/* Grade */}
         <div>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3">級</h3>
+          <h3 className="text-sm font-semibold text-ink mb-3">級</h3>
           <div className="grid grid-cols-3 gap-2">
             {(["all", "2", "1"] as const).map((g) => (
               <button
                 key={g}
                 type="button"
                 onClick={() => setGrade(g)}
-                className={`py-2.5 rounded-lg border text-sm font-semibold transition-colors ${
-                  grade === g
-                    ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                    : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                }`}
+                aria-pressed={grade === g}
+              className={`${chipClass(grade === g)}`}
               >
                 {g === "all" ? "両方" : `${g}級`}
               </button>
@@ -145,16 +168,13 @@ function QuizPageInner() {
 
         {/* Category */}
         <div>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3">科目</h3>
+          <h3 className="text-sm font-semibold text-ink mb-3">科目</h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setCategory("all")}
-              className={`py-2.5 rounded-lg border text-sm font-semibold transition-colors ${
-                category === "all"
-                  ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                  : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-              }`}
+              aria-pressed={category === "all"}
+              className={`${chipClass(category === "all")}`}
             >
               全科目
             </button>
@@ -163,13 +183,10 @@ function QuizPageInner() {
                 key={c.id}
                 type="button"
                 onClick={() => setCategory(c.id)}
-                className={`py-2.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors ${
-                  category === c.id
-                    ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                    : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                }`}
+                aria-pressed={category === c.id}
+              className={`${chipClass(category === c.id)}`}
               >
-                {c.icon} {c.name}
+                <span className="inline-flex items-center gap-1.5"><CategoryIcon id={c.id} className="w-4 h-4" />{c.name}</span>
               </button>
             ))}
           </div>
@@ -177,7 +194,7 @@ function QuizPageInner() {
 
         {/* Difficulty */}
         <div>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3">難易度</h3>
+          <h3 className="text-sm font-semibold text-ink mb-3">難易度</h3>
           <div className="grid grid-cols-4 gap-2">
             {([
               { v: "all" as const, l: "すべて" },
@@ -189,11 +206,8 @@ function QuizPageInner() {
                 key={String(d.v)}
                 type="button"
                 onClick={() => setDifficulty(d.v)}
-                className={`py-2 rounded-lg border text-xs sm:text-sm font-semibold transition-colors ${
-                  difficulty === d.v
-                    ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                    : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                }`}
+                aria-pressed={difficulty === d.v}
+              className={`${chipClass(difficulty === d.v)}`}
               >
                 {d.l}
               </button>
@@ -204,7 +218,7 @@ function QuizPageInner() {
         {/* Priority & Count */}
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-gray-300 mb-2.5">出題優先</h3>
+            <h3 className="text-sm font-semibold text-ink mb-2.5">出題優先</h3>
             <div className="grid grid-cols-3 gap-1.5">
               {([
                 { id: "unseen" as const, l: "未出題優先" },
@@ -215,11 +229,8 @@ function QuizPageInner() {
                   key={p.id}
                   type="button"
                   onClick={() => setPriority(p.id)}
-                  className={`py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                    priority === p.id
-                      ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                      : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                  }`}
+                  aria-pressed={priority === p.id}
+              className={`${chipClass(priority === p.id)}`}
                 >
                   {p.l}
                 </button>
@@ -228,18 +239,15 @@ function QuizPageInner() {
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold text-gray-300 mb-2.5">問題数</h3>
+            <h3 className="text-sm font-semibold text-ink mb-2.5">問題数</h3>
             <div className="grid grid-cols-4 gap-1.5">
               {COUNTS.map((n) => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => setCount(n)}
-                  className={`py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                    count === n
-                      ? "bg-amber-500/20 border-amber-500 text-amber-300"
-                      : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                  }`}
+                  aria-pressed={count === n}
+              className={`${chipClass(count === n)}`}
                 >
                   {n}問
                 </button>
@@ -248,26 +256,26 @@ function QuizPageInner() {
           </div>
         </div>
 
-        <label className="flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer select-none">
+        <label className="flex items-center gap-2.5 text-xs text-ink cursor-pointer select-none">
           <input
             type="checkbox"
             checked={shuffleOpts}
             onChange={(e) => setShuffleOpts(e.target.checked)}
-            className="rounded border-gray-600 accent-amber-500"
+            className="w-4 h-4 rounded border-line accent-primary"
           />
           選択肢の並び順をシャッフルする
         </label>
 
-        <div className="rounded-lg bg-gray-950/60 border border-gray-800 px-3.5 py-2.5 text-xs text-gray-400 flex items-center justify-between">
+        <div className="rounded-lg border border-line px-3.5 py-2.5 text-xs text-muted flex items-center justify-between">
           <span>条件に該当する問題数</span>
-          <span className="font-bold text-amber-400">{matchingCount} 問</span>
+          <span className="font-bold text-ink tabular-nums">{matchingCount} 問</span>
         </div>
 
         <button
           type="button"
           onClick={start}
           disabled={matchingCount === 0}
-          className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-gray-700 disabled:text-gray-500 text-gray-950 font-bold text-base transition-colors"
+          className="w-full min-h-12 rounded-xl bg-primary hover:bg-primary-hover disabled:bg-raised disabled:text-muted text-on-primary font-bold text-base"
         >
           {matchingCount === 0
             ? "該当する問題がありません"
@@ -276,9 +284,9 @@ function QuizPageInner() {
       </div>
 
       <div className="mt-6 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-        <Link href="/exam" className="text-amber-400 hover:text-amber-300">→ 本番モード（時間制限・科目別判定）</Link>
-        <Link href="/calc-drill" className="text-amber-400 hover:text-amber-300">→ 計算ドリル</Link>
-        <Link href="/review" className="text-amber-400 hover:text-amber-300">→ 復習リスト</Link>
+        <Link href="/exam" className="text-info hover:underline">→ 本番モード（時間制限・科目別判定）</Link>
+        <Link href="/calc-drill" className="text-info hover:underline">→ 計算ドリル</Link>
+        <Link href="/review" className="text-info hover:underline">→ 復習リスト</Link>
       </div>
     </div>
   );

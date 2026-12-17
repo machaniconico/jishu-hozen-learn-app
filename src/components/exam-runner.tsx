@@ -9,9 +9,36 @@ import {
   type ExamResult,
   type SubjectScore,
 } from "@/lib/exam-types";
-import type { Grade } from "@/lib/lessons-data";
+import type { CategoryId, Grade } from "@/lib/lessons-data";
 import { CATEGORIES } from "@/lib/lessons-data";
-import { logAnswer, logAnswers, saveExamResult, type SaveResult } from "@/lib/progress";
+import {
+  hasCompletedAttempt,
+  markAttemptCompleted,
+  recordReviewOutcome,
+  recordStudyToday,
+  saveExamResult,
+  type SaveResult,
+} from "@/lib/progress";
+import {
+  clearExamSessionIfAttempt,
+  createAttemptId,
+  loadExamSession,
+  saveExamSession,
+  type ExamSession,
+} from "@/lib/exam-session";
+import { hasSessionWork, optionOrderOf, type SessionMode } from "@/lib/exam-runtime";
+import { notifyProgressChange, useContextBar } from "@/lib/client-state";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  AlertIcon,
+  CategoryIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  FlagIcon,
+  GridIcon,
+} from "@/components/icons";
 
 interface ExamRunnerProps {
   questions: BankQuestion[];
@@ -27,6 +54,10 @@ interface ExamRunnerProps {
   showSubjectBreakdown?: boolean;
   /** true = show immediate right/wrong & explanation after each answer (quiz practice mode) */
   instantFeedback?: boolean;
+  /** 指定すると中断データを保存し、あとで再開できるようにする */
+  sessionMode?: SessionMode;
+  /** 再開する中断データ。questions は restoreQuestions() で組み立てたもの */
+  initialSession?: ExamSession | null;
   onExit?: () => void;
   /** called when the user wants a fresh randomized run */
   onRestart?: () => void;
@@ -35,14 +66,59 @@ interface ExamRunnerProps {
 }
 
 const CAT_NAME: Record<string, string> = Object.fromEntries(
-  CATEGORIES.map((c) => [c.id, `${c.icon} ${c.name}`])
+  CATEGORIES.map((c) => [c.id, c.name])
 );
+
+function CategoryLabel({ id }: { id: CategoryId }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <CategoryIcon id={id} className="w-3.5 h-3.5" />
+      {CAT_NAME[id]}
+    </span>
+  );
+}
 
 function fmtTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
+
+/** 画面が見えている間だけ進む時計。離れていた時間は interruptedMs に積む */
+interface Clock {
+  accumulatedMs: number;
+  activeSince: number | null;
+  pausedAt: number | null;
+  interruptedCount: number;
+  interruptedMs: number;
+}
+
+function startClock(): Clock {
+  const now = Date.now();
+  const hidden = document.visibilityState === "hidden";
+  return {
+    accumulatedMs: 0,
+    activeSince: hidden ? null : now,
+    pausedAt: hidden ? now : null,
+    interruptedCount: 0,
+    interruptedMs: 0,
+  };
+}
+
+function elapsedSecOf(clock: Clock): number {
+  const running = clock.activeSince === null ? 0 : Date.now() - clock.activeSince;
+  return Math.max(0, Math.floor((clock.accumulatedMs + running) / 1000));
+}
+
+type GridFilter = "all" | "unanswered" | "flagged";
+
+type SessionIssue = "save-failed" | "conflict";
+
+const SESSION_ISSUE_TEXT: Record<SessionIssue, string> = {
+  "save-failed": "中断データを保存できません。この画面を閉じると解答は失われます。",
+  conflict:
+    "別の演習の中断データが保存されているため、上書きを中止しました。この画面を閉じると、この演習の解答は失われます。",
+};
 
 export function ExamRunner({
   questions: initialQuestions,
@@ -52,47 +128,202 @@ export function ExamRunner({
   examId,
   recordResult = true,
   showSubjectBreakdown = true,
-  instantFeedback = false,
+  instantFeedback: instantFeedbackProp = false,
+  sessionMode,
+  initialSession,
   onExit,
   onRestart,
   onFinish,
 }: ExamRunnerProps) {
+  // 再開時は呼び出し元の指定より保存値を優先する（次の中断でモードが失われないように）
+  const instantFeedback = initialSession?.instantFeedback ?? instantFeedbackProp;
   const [activeQuestions, setActiveQuestions] = useState<BankQuestion[]>(initialQuestions);
   const [runTitle, setRunTitle] = useState(title);
   const [isRetryWrongRun, setIsRetryWrongRun] = useState(false);
+  const [attempt, setAttempt] = useState(() => ({
+    id: initialSession?.attemptId ?? createAttemptId(),
+    startedAt: initialSession?.startedAt ?? new Date().toISOString(),
+  }));
 
   const total = activeQuestions.length;
-  const [answers, setAnswers] = useState<(number | null)[]>(() => Array(total).fill(null));
-  const [flags, setFlags] = useState<boolean[]>(() => Array(total).fill(false));
-  const [cur, setCur] = useState(0);
+  const [answers, setAnswers] = useState<(number | null)[]>(
+    () => initialSession?.answers.slice() ?? Array(total).fill(null)
+  );
+  const [flags, setFlags] = useState<boolean[]>(
+    () => initialSession?.flags.slice() ?? Array(total).fill(false)
+  );
+  const [cur, setCur] = useState(initialSession?.currentIndex ?? 0);
   const [finished, setFinished] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [gridFilter, setGridFilter] = useState<GridFilter>("all");
+  const [dialog, setDialog] = useState<"finish" | "exit" | null>(null);
   const [streak, setStreak] = useState(0);
-  const startRef = useRef<number>(Date.now());
-  const [elapsed, setElapsed] = useState(0);
-  const finishedRef = useRef(false);
+  const [elapsed, setElapsed] = useState(initialSession?.elapsedSec ?? 0);
   const topRef = useRef<HTMLDivElement>(null);
   const [result_, setResult_] = useState<ExamResult | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
-  /** 即時フィードバックで回答確定済みの設問 index（二重記録の防止） */
-  const answeredRef = useRef(new Set<number>());
-  /** logAnswer の保存に成功した index。採点時はこれ以外を記録する */
-  const loggedRef = useRef(new Set<number>());
+  const [sessionIssue, setSessionIssue] = useState<SessionIssue | null>(null);
+  /** 採点または破棄が済んだら true。以後は中断データを書かない */
+  const closedRef = useRef(false);
+  /**
+   * recordReviewOutcome が成功した設問 index。中断データにも保存する。
+   * 中断データの保存に失敗した場合の二重記録は、progress 側の attemptId 照合で防ぐ
+   */
+  const recordedRef = useRef(new Set<number>(initialSession?.recordedIndices));
+  /** 自分以外で上書きしてよい中断データの attemptId。undefined = 最初の保存で判定する */
+  const replaceableRef = useRef<string | null | undefined>(initialSession ? null : undefined);
+  const clockRef = useRef<Clock | null>(null);
+  /** イベントハンドラから読む最新の状態 */
+  const stateRef = useRef({ answers, flags, cur, activeQuestions, runTitle, isRetryWrongRun, attempt });
+  const aliveRef = useRef(false);
 
   const effectiveLimit = isRetryWrongRun ? null : timeLimitSec;
   const remaining = effectiveLimit != null ? Math.max(0, effectiveLimit - elapsed) : null;
 
+  useContextBar(!finished);
+
+  /** 中断データを書く。書けなかったら false（書く対象が無い時は true） */
+  const persist = useCallback((): boolean => {
+    const clock = clockRef.current;
+    if (!sessionMode || !clock || closedRef.current) return true;
+    const s = stateRef.current;
+    // 別タブなどで始めた演習の中断データは上書きしない
+    const stored = loadExamSession();
+    if (replaceableRef.current === undefined) {
+      replaceableRef.current = stored && !hasSessionWork(stored) ? stored.attemptId : null;
+    }
+    if (
+      stored
+      && stored.attemptId !== s.attempt.id
+      && stored.attemptId !== replaceableRef.current
+      && !hasCompletedAttempt(stored.attemptId)
+    ) {
+      setSessionIssue("conflict");
+      return false;
+    }
+    const saved = saveExamSession({
+      version: 1,
+      attemptId: s.attempt.id,
+      // 間違い直しの周回は履歴に残さないので、再開先は復習にする
+      mode: s.isRetryWrongRun ? "review" : sessionMode,
+      title: s.runTitle,
+      grade,
+      examId: s.isRetryWrongRun ? "review" : examId,
+      instantFeedback,
+      questionIds: s.activeQuestions.map((q) => q.id),
+      optionOrders: s.activeQuestions.map(optionOrderOf),
+      answers: s.answers,
+      flags: s.flags,
+      currentIndex: s.cur,
+      recordedIndices: [...recordedRef.current],
+      timeLimitSec: s.isRetryWrongRun ? null : timeLimitSec,
+      elapsedSec: elapsedSecOf(clock),
+      interruptedCount: clock.interruptedCount,
+      interruptedSec: Math.round(clock.interruptedMs / 1000),
+      startedAt: s.attempt.startedAt,
+      updatedAt: new Date().toISOString(),
+    });
+    setSessionIssue(saved.ok ? null : "save-failed");
+    return saved.ok;
+  }, [sessionMode, grade, examId, instantFeedback, timeLimitSec]);
+
+  const pause = useCallback(() => {
+    const clock = clockRef.current;
+    if (!clock || closedRef.current || clock.activeSince === null) return;
+    const now = Date.now();
+    clock.accumulatedMs += now - clock.activeSince;
+    clock.activeSince = null;
+    clock.pausedAt = now;
+    clock.interruptedCount += 1;
+    persist();
+  }, [persist]);
+
+  const resume = useCallback(() => {
+    const clock = clockRef.current;
+    if (!clock || closedRef.current || clock.activeSince !== null) return;
+    const now = Date.now();
+    if (clock.pausedAt !== null) clock.interruptedMs += now - clock.pausedAt;
+    clock.pausedAt = null;
+    clock.activeSince = now;
+    persist();
+  }, [persist]);
+
+  // 時計の初期化（再開時は保存からの空白時間を中断時間に加える）
+  useEffect(() => {
+    if (clockRef.current) return;
+    const clock = startClock();
+    if (initialSession) {
+      clock.accumulatedMs = initialSession.elapsedSec * 1000;
+      clock.interruptedCount = Math.max(1, initialSession.interruptedCount);
+      clock.interruptedMs =
+        initialSession.interruptedSec * 1000
+        + Math.max(0, Date.now() - Date.parse(initialSession.updatedAt));
+    }
+    clockRef.current = clock;
+  }, [initialSession]);
+
+  // 回答・フラグ・移動のたびに退避
+  useEffect(() => {
+    stateRef.current = { answers, flags, cur, activeQuestions, runTitle, isRetryWrongRun, attempt };
+    persist();
+  }, [answers, flags, cur, activeQuestions, runTitle, isRetryWrongRun, attempt, persist]);
+
+  // 画面を離れたら一時停止
+  useEffect(() => {
+    if (finished) return;
+    const onVisibility = () => (document.visibilityState === "hidden" ? pause() : resume());
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", onVisibility);
+    };
+  }, [finished, pause, resume]);
+
+  // アプリ内の画面移動でも一時停止（開発時の二重マウントは数えない）
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      queueMicrotask(() => {
+        if (!aliveRef.current) pause();
+      });
+    };
+  }, [pause]);
+
+  /** 1 問分の結果を復習スケジュールへ記録する。失敗したら false */
+  const recordQuestion = useCallback((i: number): boolean => {
+    if (recordedRef.current.has(i)) return true;
+    const s = stateRef.current;
+    const q = s.activeQuestions[i];
+    const a = s.answers[i];
+    const outcome =
+      a === null ? "unanswered"
+      : a !== q.answer ? "wrong"
+      : s.flags[i] ? "flagged-correct"
+      : "correct";
+    const ok = recordReviewOutcome(q.id, outcome, sessionMode ? s.attempt.id : undefined).ok;
+    if (ok) recordedRef.current.add(i);
+    return ok;
+  }, [sessionMode]);
+
   const finish = useCallback(() => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    const secs = Math.round((Date.now() - startRef.current) / 1000);
+    if (closedRef.current) return;
+    closedRef.current = true;
+    setDialog(null);
+    const clock = clockRef.current ?? startClock();
+    const secs = elapsedSecOf(clock);
 
     const bySub: Record<string, { correct: number; total: number }> = {};
     const wrongIds: string[] = [];
+    let unansweredCount = 0;
     let correct = 0;
     activeQuestions.forEach((q, i) => {
       const ok = answers[i] === q.answer;
       if (ok) correct++;
+      else if (answers[i] === null) unansweredCount++;
       else wrongIds.push(q.id);
       if (!bySub[q.category]) bySub[q.category] = { correct: 0, total: 0 };
       bySub[q.category].total++;
@@ -123,19 +354,26 @@ export function ExamRunner({
       passed,
       subjects,
       wrongIds,
+      interruptedCount: clock.interruptedCount,
+      interruptedMinutes: Math.floor(clock.interruptedMs / 60_000),
+      unansweredCount,
     };
     // 保存に失敗しても結果画面は必ず出す
     let failed = false;
     try {
-      if (recordResult && !isRetryWrongRun) failed = !saveExamResult(result).ok || failed;
-      const unlogged = activeQuestions
-        .map((q, i) => ({ id: q.id, correct: answers[i] === q.answer, i }))
-        .filter(({ i }) => !loggedRef.current.has(i));
-      if (unlogged.length > 0) failed = !logAnswers(unlogged).ok || failed;
-      if (!isRetryWrongRun) {
-        const extra = onFinish?.(result);
-        if (extra && !extra.ok) failed = true;
+      if (!hasCompletedAttempt(attempt.id)) {
+        if (recordResult && !isRetryWrongRun) failed = !saveExamResult(result).ok || failed;
+        activeQuestions.forEach((_, i) => {
+          failed = !recordQuestion(i) || failed;
+        });
+        if (!isRetryWrongRun) {
+          const extra = onFinish?.(result);
+          if (extra && !extra.ok) failed = true;
+        }
+        failed = !markAttemptCompleted(attempt.id).ok || failed;
       }
+      clearExamSessionIfAttempt(attempt.id);
+      notifyProgressChange();
     } catch {
       failed = true;
     }
@@ -154,26 +392,36 @@ export function ExamRunner({
     isRetryWrongRun,
     showSubjectBreakdown,
     effectiveLimit,
+    attempt,
     onFinish,
+    recordQuestion,
   ]);
+
+  // タイマーは解答のたびに作り直さず、最新の finish を ref から呼ぶ
+  const finishRef = useRef(finish);
+  useEffect(() => {
+    finishRef.current = finish;
+  }, [finish]);
 
   // timer
   useEffect(() => {
     if (finished) return;
     const id = setInterval(() => {
-      const e = Math.round((Date.now() - startRef.current) / 1000);
+      if (!clockRef.current) return;
+      const e = elapsedSecOf(clockRef.current);
       setElapsed(e);
-      if (effectiveLimit != null && e >= effectiveLimit) finish();
-    }, 1000);
+      if (effectiveLimit != null && e >= effectiveLimit) finishRef.current();
+    }, 500);
     return () => clearInterval(id);
-  }, [finished, effectiveLimit, finish]);
+  }, [finished, effectiveLimit]);
 
   const answeredCount = answers.filter((a) => a !== null).length;
   const flaggedCount = flags.filter(Boolean).length;
+  const unansweredLeft = total - answeredCount;
 
   const select = useCallback(
     (optIdx: number) => {
-      if (instantFeedback && (answers[cur] !== null || answeredRef.current.has(cur))) return;
+      if (instantFeedback && answers[cur] !== null) return;
       setAnswers((prev) => {
         const next = [...prev];
         next[cur] = optIdx;
@@ -182,12 +430,26 @@ export function ExamRunner({
       if (instantFeedback) {
         const q = activeQuestions[cur];
         const isCorrect = optIdx === q.answer;
-        answeredRef.current.add(cur);
-        if (logAnswer(q.id, isCorrect).ok) loggedRef.current.add(cur);
+        // 誤答は即記録。正答は設問を離れる時に記録して⚑を反映する
+        if (!isCorrect && !recordedRef.current.has(cur)) {
+          const saved = recordReviewOutcome(q.id, "wrong", sessionMode ? attempt.id : undefined);
+          if (saved.ok) recordedRef.current.add(cur);
+          else setSaveFailed(true);
+        } else {
+          recordStudyToday();
+        }
         setStreak((s) => (isCorrect ? s + 1 : 0));
       }
     },
-    [instantFeedback, answers, cur, activeQuestions]
+    [instantFeedback, answers, cur, activeQuestions, sessionMode, attempt]
+  );
+
+  /** 即時解説モードで、回答済みの設問を離れる前に記録を確定する */
+  const settle = useCallback(
+    (i: number) => {
+      if (instantFeedback && stateRef.current.answers[i] !== null) recordQuestion(i);
+    },
+    [instantFeedback, recordQuestion]
   );
 
   const toggleFlag = useCallback(() => {
@@ -200,23 +462,58 @@ export function ExamRunner({
 
   const goto = useCallback(
     (i: number) => {
-      setCur(Math.max(0, Math.min(total - 1, i)));
+      const target = Math.max(0, Math.min(total - 1, i));
+      if (target !== cur) settle(cur);
+      setCur(target);
       setShowGrid(false);
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
     },
-    [total]
+    [total, cur, settle]
   );
 
+  /** 現在より後ろ（末尾まで行ったら先頭）で条件に合う設問 */
+  const findNext = (match: (i: number) => boolean): number | null => {
+    for (let step = 1; step < total; step++) {
+      const i = (cur + step) % total;
+      if (match(i)) return i;
+    }
+    return null;
+  };
+  const nextUnanswered = findNext((i) => answers[i] === null);
+  const nextFlagged = findNext((i) => flags[i]);
+
   const attemptFinish = useCallback(() => {
-    const left = total - answeredCount;
-    if (left > 0 && !confirm(`未回答が ${left} 問あります。このまま採点しますか？`)) return;
-    finish();
-  }, [total, answeredCount, finish]);
+    if (unansweredLeft > 0) setDialog("finish");
+    else finish();
+  }, [unansweredLeft, finish]);
+
+  const saveAndExit = () => {
+    const before = clockRef.current && { ...clockRef.current };
+    pause();
+    if (!persist()) {
+      // 保存できていないので画面に留まる。この中断は回数に数えない
+      clockRef.current = before;
+      return;
+    }
+    setDialog(null);
+    onExit?.();
+  };
+
+  const discardAndExit = () => {
+    activeQuestions.forEach((_, i) => settle(i));
+    closedRef.current = true;
+    clearExamSessionIfAttempt(attempt.id);
+    notifyProgressChange();
+    setDialog(null);
+    onExit?.();
+  };
 
   // keyboard shortcuts
   useEffect(() => {
-    if (finished) return;
+    if (finished || dialog) return;
     const onKey = (e: KeyboardEvent) => {
+      // 検索などのモーダルが開いている間は、背後の設問を操作しない
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -233,27 +530,30 @@ export function ExamRunner({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [finished, cur, total, answers, select, toggleFlag, goto]);
+  }, [finished, dialog, cur, total, answers, select, toggleFlag, goto]);
 
   const retryWrongOnly = () => {
     if (!result_) return;
-    const wrongSet = new Set(result_.wrongIds);
-    const wrongQs = activeQuestions.filter((q) => wrongSet.has(q.id));
-    if (wrongQs.length === 0) return;
-    setActiveQuestions(wrongQs);
-    setRunTitle(`間違い問題リベンジ（${wrongQs.length}問）`);
+    const missed = activeQuestions.filter((q, i) => answers[i] !== q.answer);
+    if (missed.length === 0) return;
+    closedRef.current = false;
+    recordedRef.current.clear();
+    replaceableRef.current = undefined;
+    setSessionIssue(null);
+    clockRef.current = startClock();
+    setAttempt({ id: createAttemptId(), startedAt: new Date().toISOString() });
+    setActiveQuestions(missed);
+    setRunTitle(`間違い問題リベンジ（${missed.length}問）`);
     setIsRetryWrongRun(true);
-    setAnswers(Array(wrongQs.length).fill(null));
-    setFlags(Array(wrongQs.length).fill(false));
+    setAnswers(Array(missed.length).fill(null));
+    setFlags(Array(missed.length).fill(false));
     setCur(0);
     setStreak(0);
+    setShowGrid(false);
+    setGridFilter("all");
     setFinished(false);
     setResult_(null);
-    finishedRef.current = false;
-    answeredRef.current.clear();
-    loggedRef.current.clear();
     setSaveFailed(false);
-    startRef.current = Date.now();
     setElapsed(0);
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
   };
@@ -271,7 +571,8 @@ export function ExamRunner({
         showSubjectBreakdown={showSubjectBreakdown && !isRetryWrongRun}
         onExit={onExit}
         onRestart={onRestart}
-        onRetryWrong={result_.wrongIds.length > 0 ? retryWrongOnly : undefined}
+        onReview={sessionMode === "review" ? onExit : undefined}
+        onRetryWrong={result_.correct < result_.total ? retryWrongOnly : undefined}
         topRef={topRef}
         saveFailed={saveFailed}
       />
@@ -283,21 +584,28 @@ export function ExamRunner({
   const currentAns = answers[cur];
   const isRevealed = instantFeedback && currentAns !== null;
   const timeCritical = remaining != null && remaining <= 60;
+  const isLast = cur === total - 1;
+  const gridItems = activeQuestions
+    .map((_, i) => i)
+    .filter((i) =>
+      gridFilter === "unanswered" ? answers[i] === null : gridFilter === "flagged" ? flags[i] : true
+    );
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 scroll-mt-[var(--header-h)]" ref={topRef}>
       {/* sticky header bar */}
-      <div className="sticky top-[var(--header-h)] z-30 -mx-4 px-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 mb-6">
+      <div className="sticky top-[var(--header-h)] z-30 -mx-4 px-4 py-3 bg-surface/95 backdrop-blur border-b border-line mb-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-gray-500 truncate">{runTitle}</p>
-            <div className="flex items-center gap-2">
-              <p className="text-sm font-bold text-gray-100">
-                第 <span className="text-amber-400">{cur + 1}</span> / {total} 問
+            <p className="text-xs text-muted truncate">{runTitle}</p>
+            <div className="flex flex-wrap items-center gap-x-2">
+              <p className="text-sm font-bold text-ink tabular-nums">
+                第 {cur + 1} / {total} 問
               </p>
+              <p className="text-xs text-muted tabular-nums">回答 {answeredCount}問</p>
               {instantFeedback && streak >= 2 && (
-                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold">
-                  🔥 {streak}連続正解
+                <span className="px-2 py-0.5 rounded-full bg-success/15 text-success text-xs font-bold tabular-nums">
+                  {streak}問連続正解
                 </span>
               )}
             </div>
@@ -305,107 +613,152 @@ export function ExamRunner({
           <div className="flex items-center gap-2 shrink-0">
             {remaining != null && (
               <div
-                className={`px-3 py-1.5 rounded-lg font-mono text-sm font-bold tabular-nums ${
-                  timeCritical ? "bg-red-500/20 text-red-300 animate-pulse" : "bg-gray-800 text-gray-200"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-bold tabular-nums ${
+                  timeCritical ? "border-danger bg-danger/15 text-danger" : "border-line bg-panel text-ink"
                 }`}
               >
-                ⏱ {fmtTime(remaining)}
+                <ClockIcon className="w-4 h-4" />
+                <span className="sr-only">残り時間</span>
+                {fmtTime(remaining)}
               </div>
             )}
             <button
               type="button"
               onClick={toggleFlag}
+              aria-pressed={flags[cur]}
               title="見直しフラグ (Fキー)"
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                flags[cur]
-                  ? "bg-orange-500/20 border-orange-500 text-orange-300"
-                  : "bg-gray-800 border-gray-700 text-gray-400 hover:text-gray-200"
+              className={`hidden md:flex min-h-11 items-center gap-1 px-3 rounded-lg text-sm font-semibold border ${
+                flags[cur] ? "bg-primary/15 border-primary text-ink" : "bg-panel border-line text-muted hover:text-ink"
               }`}
             >
-              🚩 {flags[cur] ? "見直し中" : "見直す"}
+              <FlagIcon className="w-4 h-4" />
+              {flags[cur] ? "見直し中" : "見直す"}
             </button>
             <button
               type="button"
               onClick={() => setShowGrid((v) => !v)}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 text-gray-300 hover:bg-gray-700"
+              aria-expanded={showGrid}
+              className="hidden md:flex min-h-11 items-center gap-1 px-3 rounded-lg text-sm font-semibold bg-panel border border-line text-ink hover:bg-raised tabular-nums"
             >
+              <GridIcon className="w-4 h-4" />
               一覧 {answeredCount}/{total}
-              {flaggedCount > 0 ? ` · 🚩${flaggedCount}` : ""}
+              {flaggedCount > 0 ? ` · ⚑${flaggedCount}` : ""}
             </button>
           </div>
         </div>
-        <div className="mt-2 h-1.5 rounded-full bg-gray-800 overflow-hidden">
-          <div className="h-full bg-amber-500 transition-all" style={{ width: `${(answeredCount / total) * 100}%` }} />
+        <div className="mt-2 h-1.5 rounded-full bg-raised overflow-hidden">
+          <div className="h-full bg-primary transition-all" style={{ width: `${(answeredCount / total) * 100}%` }} />
         </div>
         {showGrid && (
           <div className="mt-3 space-y-2">
-            <div className="flex items-center gap-3 text-[11px] text-gray-400">
-              <span>■  amber: 回答済</span>
-              <span>■ gray: 未回答</span>
-              <span>🚩: 見直しフラグ</span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="問題番号の絞り込み">
+              {([
+                { id: "all", label: "すべて", n: total },
+                { id: "unanswered", label: "未回答", n: unansweredLeft },
+                { id: "flagged", label: "⚑ 見直し", n: flaggedCount },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setGridFilter(f.id)}
+                  aria-pressed={gridFilter === f.id}
+                  className={`min-h-11 px-3 rounded-lg border text-sm font-semibold tabular-nums ${
+                    gridFilter === f.id ? "bg-primary/15 border-primary text-ink" : "border-line text-muted"
+                  }`}
+                >
+                  {f.label} {f.n}
+                </button>
+              ))}
             </div>
-            <div className="grid grid-cols-10 gap-1.5 max-h-48 overflow-y-auto pr-1">
-              {activeQuestions.map((_, i) => {
-                const a = answers[i] !== null;
-                const fl = flags[i];
-                return (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={nextUnanswered === null}
+                onClick={() => nextUnanswered !== null && goto(nextUnanswered)}
+                className="min-h-11 px-3 rounded-lg bg-raised text-sm font-semibold text-ink disabled:opacity-40"
+              >
+                次の未回答へ
+              </button>
+              <button
+                type="button"
+                disabled={nextFlagged === null}
+                onClick={() => nextFlagged !== null && goto(nextFlagged)}
+                className="min-h-11 px-3 rounded-lg bg-raised text-sm font-semibold text-ink disabled:opacity-40"
+              >
+                次の⚑へ
+              </button>
+            </div>
+            {gridItems.length === 0 ? (
+              <p className="text-sm text-muted py-2">該当する問題はありません。</p>
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5 max-h-[35vh] overflow-y-auto p-1">
+                {gridItems.map((i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => goto(i)}
-                    className={`relative aspect-square rounded text-[11px] font-bold transition-colors ${
+                    aria-current={i === cur ? "true" : undefined}
+                    aria-label={`問${i + 1} ${answers[i] !== null ? "回答済み" : "未回答"}${flags[i] ? " 見直し" : ""}`}
+                    className={`relative min-h-11 rounded-lg border text-sm font-bold tabular-nums ${
                       i === cur
-                        ? "bg-amber-500 text-gray-950 ring-2 ring-amber-300"
-                        : a
-                        ? "bg-amber-500/25 text-amber-300 hover:bg-amber-500/40"
-                        : "bg-gray-800 text-gray-500 hover:bg-gray-700"
-                    } ${fl ? "ring-1 ring-orange-400" : ""}`}
+                        ? "bg-primary border-primary text-on-primary"
+                        : answers[i] !== null
+                        ? "bg-raised border-line text-ink"
+                        : "border-dashed border-line text-muted"
+                    }`}
                   >
                     {i + 1}
-                    {fl && <span className="absolute -top-1 -right-1 text-[9px]">🚩</span>}
+                    {flags[i] && <span className="absolute top-0 right-0.5 text-xs" aria-hidden="true">⚑</span>}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
+      {sessionIssue && (
+        <p role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-caution p-3 text-sm text-caution">
+          <AlertIcon className="w-4 h-4 mt-0.5" />
+          {SESSION_ISSUE_TEXT[sessionIssue]}
+        </p>
+      )}
+
       {/* question */}
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-3 flex-wrap">
-          <span className="px-2 py-0.5 rounded bg-gray-800 text-xs text-gray-300">
-            {CAT_NAME[q.category]}
+          <span className="px-2 py-0.5 rounded bg-raised text-xs text-ink">
+            <CategoryLabel id={q.category} />
           </span>
           {q.topic && (
-            <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
+            <span className="px-2 py-0.5 rounded border border-line text-xs text-muted">
               {q.topic}
             </span>
           )}
-          <span className="text-xs text-amber-400/80">
+          <span className="text-xs text-muted">
             難易度 {"★".repeat(q.difficulty)}{"☆".repeat(3 - q.difficulty)}
           </span>
+          {flags[cur] && (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-primary">
+              <FlagIcon className="w-3.5 h-3.5" />見直し
+            </span>
+          )}
         </div>
 
-        <p className="text-gray-100 text-[16px] leading-[1.8] font-medium mb-5 whitespace-pre-wrap">
+        <p className="text-ink text-base leading-[1.8] font-medium mb-5 whitespace-pre-wrap">
           {q.question}
         </p>
 
         <div className="space-y-2.5">
           {q.options.map((opt, oi) => {
             const sel = currentAns === oi;
-            let cls =
-              "bg-gray-800/60 border-gray-700 text-gray-300 hover:border-gray-500 hover:bg-gray-800";
+            let cls = "bg-panel border-line text-ink hover:bg-raised";
             if (isRevealed) {
-              if (oi === q.answer) {
-                cls = "bg-green-500/20 border-green-500 text-green-300 font-semibold";
-              } else if (sel) {
-                cls = "bg-red-500/20 border-red-500 text-red-300";
-              } else {
-                cls = "bg-gray-900/50 border-gray-800 text-gray-500";
-              }
+              if (oi === q.answer) cls = "bg-success/15 border-success text-ink font-semibold";
+              else if (sel) cls = "bg-danger/10 border-danger text-ink";
+              else cls = "border-line text-muted";
             } else if (sel) {
-              cls = "bg-amber-500/20 border-amber-500 text-amber-100 font-medium";
+              cls = "bg-primary/15 border-primary text-ink font-semibold";
             }
 
             return (
@@ -414,15 +767,18 @@ export function ExamRunner({
                 type="button"
                 onClick={() => select(oi)}
                 disabled={isRevealed}
-                className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm leading-relaxed transition-colors ${cls}`}
+                aria-pressed={sel}
+                className={`w-full min-h-12 text-left px-4 py-3 rounded-xl border text-base leading-relaxed ${cls}`}
               >
-                <span className="font-mono mr-2.5 opacity-60">{String.fromCharCode(65 + oi)}.</span>
+                <span className="font-mono mr-2.5 text-muted">{String.fromCharCode(65 + oi)}.</span>
                 {opt}
                 {isRevealed && oi === q.answer && (
-                  <span className="ml-2 text-green-400 font-bold">✓ 正解</span>
+                  <span className="ml-2 inline-flex items-center gap-1 text-success font-bold">
+                    <CheckIcon className="w-4 h-4" />正解
+                  </span>
                 )}
                 {isRevealed && sel && oi !== q.answer && (
-                  <span className="ml-2 text-red-400 font-bold">✕ あなたの解答</span>
+                  <span className="ml-2 text-danger font-bold">✕ あなたの解答</span>
                 )}
               </button>
             );
@@ -431,70 +787,139 @@ export function ExamRunner({
 
         {/* Instant feedback explanation box */}
         {isRevealed && (
-          <div
-            className={`mt-4 p-4 rounded-xl border ${
-              currentAns === q.answer
-                ? "bg-green-500/10 border-green-500/35"
-                : "bg-red-500/10 border-red-500/35"
-            }`}
-          >
-            <p
-              className={`text-sm font-bold mb-1.5 ${
-                currentAns === q.answer ? "text-green-400" : "text-red-400"
-              }`}
-            >
-              {currentAns === q.answer ? "🎉 正解！" : "💡 不正解（復習リストに記録されます）"}
+          <div className="mt-4 p-4 rounded-xl border border-info/50 bg-info/10">
+            <p className={`text-sm font-bold mb-1.5 ${currentAns === q.answer ? "text-success" : "text-danger"}`}>
+              {currentAns === q.answer ? "正解" : "不正解（今日の点検に登録されます）"}
             </p>
-            <p className="text-sm text-gray-200 leading-relaxed">{q.explanation}</p>
+            <p className="text-sm font-bold text-info mb-1">解説</p>
+            <p className="text-base text-ink leading-relaxed">{q.explanation}</p>
           </div>
         )}
       </div>
 
-      {/* nav */}
-      <div className="flex items-center justify-between gap-3">
+      {/* nav (md 以上。モバイルは下部の操作バー) */}
+      <div className="hidden md:flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => goto(cur - 1)}
           disabled={cur === 0}
-          className="px-4 py-2.5 rounded-xl text-sm font-semibold bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed"
+          className="min-h-11 px-4 rounded-xl text-sm font-semibold bg-panel border border-line text-ink hover:bg-raised disabled:opacity-30 disabled:cursor-not-allowed"
         >
           ← 前へ
         </button>
-        {cur < total - 1 ? (
-          <button
-            type="button"
-            onClick={() => goto(cur + 1)}
-            className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold bg-amber-500 text-gray-950 hover:bg-amber-400"
-          >
-            次の問題 →
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={attemptFinish}
-            className="flex-1 px-4 py-2.5 rounded-xl text-sm font-bold bg-green-600 text-white hover:bg-green-500"
-          >
-            採点・結果を見る
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={isLast ? attemptFinish : () => goto(cur + 1)}
+          className="flex-1 min-h-11 px-4 rounded-xl text-sm font-bold bg-primary text-on-primary hover:bg-primary-hover"
+        >
+          {isLast ? "採点・結果を見る" : "次の問題 →"}
+        </button>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
-        <span className="hidden sm:inline">ショートカット: 1〜4で選択 / Fで見直しフラグ / ←→で移動</span>
-        <div>
-          <button type="button" onClick={attemptFinish} className="hover:text-gray-300 underline">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+        <span className="hidden md:inline text-xs">ショートカット: 1〜4で選択 / Fで見直しフラグ / ←→で移動</span>
+        <div className="flex flex-wrap gap-x-4">
+          <button type="button" onClick={attemptFinish} className="min-h-11 hover:text-ink underline">
             ここで終了して採点する
           </button>
           {onExit && (
-            <>
-              <span className="mx-2 text-gray-700">·</span>
-              <button type="button" onClick={onExit} className="hover:text-gray-300 underline">
-                中断する
-              </button>
-            </>
+            <button type="button" onClick={() => setDialog("exit")} className="min-h-11 hover:text-ink underline">
+              中断する
+            </button>
           )}
         </div>
       </div>
+
+      {/* モバイル片手操作バー */}
+      <div
+        role="toolbar"
+        aria-label="演習の操作"
+        className="md:hidden print:hidden fixed inset-x-0 bottom-0 z-40 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-4 h-[var(--tabbar-h)]">
+          <button
+            type="button"
+            onClick={() => goto(cur - 1)}
+            disabled={cur === 0}
+            className="flex flex-col items-center justify-center text-xs font-semibold text-ink disabled:opacity-30"
+          >
+            <ChevronLeftIcon />前へ
+          </button>
+          <button
+            type="button"
+            onClick={toggleFlag}
+            aria-pressed={flags[cur]}
+            className={`flex flex-col items-center justify-center text-xs font-semibold ${flags[cur] ? "bg-primary/15 text-ink" : "text-ink"}`}
+          >
+            <FlagIcon />⚑ {flags[cur] ? "見直し中" : "見直し"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowGrid((v) => !v);
+              topRef.current?.scrollIntoView({ behavior: "auto" });
+            }}
+            aria-expanded={showGrid}
+            className="flex flex-col items-center justify-center text-xs font-semibold text-ink tabular-nums"
+          >
+            <GridIcon />一覧 {answeredCount}/{total}
+          </button>
+          <button
+            type="button"
+            onClick={isLast ? attemptFinish : () => goto(cur + 1)}
+            className="flex flex-col items-center justify-center text-xs font-bold bg-primary text-on-primary"
+          >
+            {isLast ? <CheckIcon /> : <ChevronRightIcon />}
+            {isLast ? "採点" : "次へ"}
+          </button>
+        </div>
+      </div>
+
+      {dialog === "finish" && (
+        <ConfirmDialog
+          title="採点しますか？"
+          message={`未回答が ${unansweredLeft} 問あります。このまま採点すると未回答は不正解扱いの点数になり、今日の点検に登録されます。`}
+          onClose={() => setDialog(null)}
+          actions={[
+            { label: "このまま採点する", variant: "primary", onClick: finish },
+            {
+              label: "未回答の問題へ戻る",
+              onClick: () => {
+                setDialog(null);
+                const i = answers[cur] === null ? cur : nextUnanswered;
+                if (i !== null) goto(i);
+              },
+            },
+          ]}
+        />
+      )}
+      {dialog === "exit" && (
+        <ConfirmDialog
+          title="演習を中断しますか？"
+          message={
+            sessionMode ? (
+              <>
+                保存して中断すると、ホームの「今日」からいつでも続きを再開できます。
+                {sessionIssue && (
+                  <span role="alert" className="mt-2 block font-bold text-danger">
+                    {SESSION_ISSUE_TEXT[sessionIssue]}
+                  </span>
+                )}
+              </>
+            ) : (
+              "中断すると解答は破棄されます。"
+            )
+          }
+          onClose={() => setDialog(null)}
+          actions={[
+            ...(sessionMode
+              ? [{ label: "保存して中断する", variant: "primary" as const, onClick: saveAndExit }]
+              : []),
+            { label: "破棄して終了する", variant: "danger" as const, onClick: discardAndExit },
+            { label: "解答を続ける", onClick: () => setDialog(null) },
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -513,6 +938,7 @@ function ExamResultView({
   showSubjectBreakdown,
   onExit,
   onRestart,
+  onReview,
   onRetryWrong,
   topRef,
   saveFailed,
@@ -526,12 +952,15 @@ function ExamResultView({
   showSubjectBreakdown: boolean;
   onExit?: () => void;
   onRestart?: () => void;
+  /** 復習ページ内で実行した時は、リンクではなく一覧へ戻る */
+  onReview?: () => void;
   onRetryWrong?: () => void;
   topRef: React.RefObject<HTMLDivElement | null>;
   saveFailed: boolean;
 }) {
-  const [filter, setFilter] = useState<"wrong" | "flagged" | "all">(
-    result.wrongIds.length > 0 ? "wrong" : "all"
+  const unansweredCount = result.unansweredCount ?? 0;
+  const [filter, setFilter] = useState<"wrong" | "unanswered" | "flagged" | "all">(
+    result.wrongIds.length > 0 ? "wrong" : unansweredCount > 0 ? "unanswered" : "all"
   );
   const wrongSet = useMemo(() => new Set(result.wrongIds), [result.wrongIds]);
   const flaggedCount = flags.filter(Boolean).length;
@@ -540,6 +969,7 @@ function ExamResultView({
     .map((q, i) => ({ q, i }))
     .filter(({ q, i }) => {
       if (filter === "wrong") return wrongSet.has(q.id);
+      if (filter === "unanswered") return answers[i] === null;
       if (filter === "flagged") return flags[i];
       return true;
     });
@@ -561,16 +991,37 @@ function ExamResultView({
   const pass = result.passed;
   const failedSubjects = result.subjects.filter((s) => !s.passed);
   const avgSec = result.total > 0 ? Math.round(result.durationSec / result.total) : 0;
+  const interruptedMinutes = result.interruptedMinutes ?? 0;
+
+  const filterButton = (id: typeof filter, label: string) => (
+    <button
+      type="button"
+      onClick={() => setFilter(id)}
+      aria-pressed={filter === id}
+      className={`min-h-11 px-3 rounded-lg border text-sm tabular-nums ${
+        filter === id ? "bg-primary/15 border-primary text-ink font-bold" : "border-line text-muted hover:text-ink"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
+  const reviewClass =
+    "flex-1 min-w-[16rem] min-h-11 inline-flex items-center justify-center px-4 py-2 rounded-xl text-sm font-bold bg-primary text-on-primary hover:bg-primary-hover text-center";
+  const secondaryClass =
+    "min-h-11 px-4 rounded-xl text-sm font-semibold border border-line bg-panel text-ink hover:bg-raised";
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-8 scroll-mt-[var(--header-h)]" ref={topRef}>
       {saveFailed && (
-        <div role="alert" className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 p-4">
-          <p className="text-sm font-bold text-red-400">⚠ 保存できませんでした</p>
-          <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+        <div role="alert" className="mb-6 rounded-xl border border-danger bg-danger/10 p-4">
+          <p className="flex items-center gap-2 text-sm font-bold text-danger">
+            <AlertIcon className="w-4 h-4" />保存できませんでした
+          </p>
+          <p className="text-sm text-ink mt-1 leading-relaxed">
             この結果の一部または全部が学習履歴に残っていません。ブラウザの保存容量やプライベートモードの設定を確認してください。
           </p>
-          <Link href="/dashboard" className="inline-block mt-2 text-xs font-bold text-amber-400 hover:underline">
+          <Link href="/dashboard" className="inline-block mt-2 text-sm font-bold text-info hover:underline">
             進捗ページで保存状態を確認する →
           </Link>
         </div>
@@ -578,28 +1029,64 @@ function ExamResultView({
       {/* verdict */}
       <div
         className={`rounded-2xl border p-6 text-center mb-6 ${
-          pass ? "bg-green-500/10 border-green-500/40" : "bg-red-500/10 border-red-500/40"
+          pass ? "bg-success/10 border-success" : "bg-danger/10 border-danger"
         }`}
       >
-        <p className="text-xs text-gray-500 mb-1">{title}</p>
-        <p className={`text-sm font-bold mb-2 ${pass ? "text-green-400" : "text-red-400"}`}>
-          {pass ? "合格ライン到達 🎉" : "合格ライン未達"}
+        <p className="text-xs text-muted mb-1">{title}</p>
+        <p className={`text-sm font-bold mb-2 ${pass ? "text-success" : "text-danger"}`}>
+          {pass ? "合格ライン到達" : "合格ライン未達"}
         </p>
-        <p className="text-5xl font-extrabold text-gray-100 tabular-nums">
+        <p className="text-5xl font-extrabold text-ink tabular-nums">
           {result.percent}
-          <span className="text-2xl text-gray-400 ml-1">%</span>
+          <span className="text-2xl text-muted ml-1">%</span>
         </p>
-        <p className="text-sm text-gray-400 mt-2">
+        <p className="text-sm text-muted mt-2 tabular-nums">
           {result.correct} / {result.total} 問正解 · 所要 {fmtTime(result.durationSec)}（平均 {avgSec}秒/問）
         </p>
-        <p className="text-xs text-gray-500 mt-2">
+        {unansweredCount > 0 && (
+          <p className="text-sm font-bold text-caution mt-1 tabular-nums">未回答 {unansweredCount} 問</p>
+        )}
+        {interruptedMinutes >= 1 && (
+          <p className="text-sm text-muted mt-1 tabular-nums">
+            中断あり（{result.interruptedCount}回・{interruptedMinutes}分）
+          </p>
+        )}
+        <p className="text-xs text-muted mt-2">
           判定基準: 全体 {PASS_LINE}% 以上
           {showSubjectBreakdown ? ` ＋ 各科目 ${SUBJECT_PASS_LINE}% 以上（足切り）` : ""}
         </p>
-        {!pass && failedSubjects.length > 0 && (
-          <p className="text-xs text-red-400 mt-2 font-semibold">
+        {!pass && failedSubjects.length > 0 && showSubjectBreakdown && (
+          <p className="text-sm text-danger mt-2 font-semibold">
             足切り: {failedSubjects.map((s) => CAT_NAME[s.category]).join("・")} が基準未満
           </p>
+        )}
+      </div>
+
+      {/* actions */}
+      <div className="flex flex-wrap gap-3 mb-6">
+        {onReview ? (
+          <button type="button" onClick={onReview} className={reviewClass}>
+            足切り科目・誤答を今日の点検で確認する
+          </button>
+        ) : (
+          <Link href="/review" className={reviewClass}>
+            足切り科目・誤答を今日の点検で確認する
+          </Link>
+        )}
+        {onRetryWrong && (
+          <button type="button" onClick={onRetryWrong} className={`flex-1 min-w-[12rem] ${secondaryClass}`}>
+            間違い・未回答の {result.total - result.correct}問を今すぐ再挑戦
+          </button>
+        )}
+        {onRestart && (
+          <button type="button" onClick={onRestart} className={`flex-1 min-w-[10rem] ${secondaryClass}`}>
+            もう一度（新しい出題）
+          </button>
+        )}
+        {onExit && (
+          <button type="button" onClick={onExit} className={secondaryClass}>
+            設定に戻る
+          </button>
         )}
       </div>
 
@@ -613,12 +1100,10 @@ function ExamResultView({
           const st = diffStats[d];
           const pct = st.total > 0 ? Math.round((st.ok / st.total) * 100) : null;
           return (
-            <div key={d} className="rounded-xl border border-gray-800 bg-gray-900 p-3.5 text-center">
-              <p className="text-xs text-amber-400 font-semibold mb-1">{label}</p>
-              <p className="text-xl font-extrabold text-gray-100 tabular-nums">
-                {pct != null ? `${pct}%` : "—"}
-              </p>
-              <p className="text-[11px] text-gray-500">
+            <div key={d} className="rounded-xl border border-line bg-panel p-3.5 text-center tabular-nums">
+              <p className="text-xs text-muted font-semibold mb-1">{label}</p>
+              <p className="text-xl font-extrabold text-ink">{pct != null ? `${pct}%` : "—"}</p>
+              <p className="text-xs text-muted">
                 {st.total > 0 ? `${st.ok}/${st.total}問` : "出題なし"}
               </p>
             </div>
@@ -628,38 +1113,33 @@ function ExamResultView({
 
       {/* subject breakdown */}
       {showSubjectBreakdown && result.subjects.length > 0 && (
-        <div className="mb-6 rounded-2xl border border-gray-800 bg-gray-900 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-gray-200">科目別スコア（足切りライン 50%）</h3>
-          </div>
+        <div className="mb-6 rounded-2xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-bold text-ink mb-4">科目別スコア（足切りライン {SUBJECT_PASS_LINE}%）</h3>
           <div className="space-y-3.5">
             {result.subjects.map((s) => (
               <div key={s.category}>
-                <div className="flex items-center justify-between text-xs mb-1 gap-2">
-                  <span className="text-gray-300 font-medium">{CAT_NAME[s.category]}</span>
-                  <div className="flex items-center gap-2">
-                    <span className={s.passed ? "text-gray-400" : "text-red-400 font-bold"}>
-                      {s.correct}/{s.total}（{s.percent}%）{s.passed ? "" : " ⚠ 足切り"}
+                <div className="flex flex-wrap items-center justify-between text-sm mb-1 gap-x-2">
+                  <span className="text-ink font-medium"><CategoryLabel id={s.category} /></span>
+                  <div className="flex items-center gap-2 tabular-nums">
+                    <span className={s.passed ? "text-muted" : "text-danger font-bold"}>
+                      {s.correct}/{s.total}（{s.percent}%）{s.passed ? "" : " 足切り"}
                     </span>
                     {!s.passed && (
-                      <Link
-                        href={`/learn/${grade}/${s.category}`}
-                        className="text-[11px] text-amber-400 hover:underline"
-                      >
+                      <Link href={`/learn/${grade}/${s.category}`} className="text-xs text-info hover:underline">
                         テキスト復習 →
                       </Link>
                     )}
                   </div>
                 </div>
-                <div className="relative h-2.5 rounded-full bg-gray-800 overflow-hidden">
+                <div className="relative h-2.5 rounded-full bg-raised overflow-hidden">
                   <div
-                    className={`h-full transition-all ${s.passed ? "bg-green-500" : "bg-red-500"}`}
+                    className={`h-full transition-all ${s.passed ? "bg-success" : "bg-danger"}`}
                     style={{ width: `${s.percent}%` }}
                   />
                   <div
-                    className="absolute top-0 bottom-0 w-0.5 bg-amber-400/70"
+                    className="absolute top-0 bottom-0 w-0.5 bg-caution"
                     style={{ left: `${SUBJECT_PASS_LINE}%` }}
-                    title="足切りライン 50%"
+                    title={`足切りライン ${SUBJECT_PASS_LINE}%`}
                   />
                 </div>
               </div>
@@ -668,74 +1148,16 @@ function ExamResultView({
         </div>
       )}
 
-      {/* actions */}
-      <div className="flex flex-wrap gap-3 mb-8">
-        {onRetryWrong && (
-          <button
-            type="button"
-            onClick={onRetryWrong}
-            className="flex-1 min-w-[160px] px-4 py-3 rounded-xl text-sm font-bold bg-orange-600 text-white hover:bg-orange-500"
-          >
-            間違えた {result.wrongIds.length}問を今すぐ再挑戦
-          </button>
-        )}
-        {onRestart && (
-          <button
-            type="button"
-            onClick={onRestart}
-            className="flex-1 min-w-[150px] px-4 py-3 rounded-xl text-sm font-bold bg-amber-500 text-gray-950 hover:bg-amber-400"
-          >
-            もう一度（新しい問題）
-          </button>
-        )}
-        <Link
-          href="/review"
-          className="px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-200 hover:bg-gray-700 text-center"
-        >
-          復習リスト →
-        </Link>
-        {onExit && (
-          <button
-            type="button"
-            onClick={onExit}
-            className="px-4 py-3 rounded-xl text-sm font-semibold bg-gray-800 text-gray-400 hover:bg-gray-700"
-          >
-            設定に戻る
-          </button>
-        )}
-      </div>
-
       {/* review list */}
-      <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
-        <h3 className="text-sm font-bold text-gray-200">解答と詳細解説</h3>
-        <div className="flex gap-1 text-xs">
-          <button
-            type="button"
-            onClick={() => setFilter("wrong")}
-            className={`px-2.5 py-1 rounded ${filter === "wrong" ? "bg-red-500/20 text-red-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
-          >
-            間違いのみ（{result.wrongIds.length}）
-          </button>
-          {flaggedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setFilter("flagged")}
-              className={`px-2.5 py-1 rounded ${filter === "flagged" ? "bg-orange-500/20 text-orange-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
-            >
-              🚩 見直し（{flaggedCount}）
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setFilter("all")}
-            className={`px-2.5 py-1 rounded ${filter === "all" ? "bg-amber-500/20 text-amber-300 font-bold" : "text-gray-500 hover:text-gray-300"}`}
-          >
-            すべて（{result.total}）
-          </button>
-        </div>
+      <h3 className="text-base font-bold text-ink mb-2">解答と詳細解説</h3>
+      <div className="flex flex-wrap gap-2 mb-3">
+        {filterButton("wrong", `間違い（${result.wrongIds.length}）`)}
+        {unansweredCount > 0 && filterButton("unanswered", `未回答（${unansweredCount}）`)}
+        {flaggedCount > 0 && filterButton("flagged", `⚑ 見直し（${flaggedCount}）`)}
+        {filterButton("all", `すべて（${result.total}）`)}
       </div>
       {shown.length === 0 ? (
-        <p className="text-sm text-green-400 py-6 text-center">該当する問題はありません。素晴らしい！</p>
+        <p className="text-sm text-success py-6 text-center">該当する問題はありません。</p>
       ) : (
         <div className="space-y-3">
           {shown.map(({ q, i }) => {
@@ -744,41 +1166,41 @@ function ExamResultView({
             return (
               <div
                 key={`${q.id}-${i}`}
-                className={`rounded-xl border p-4 ${ok ? "border-gray-800 bg-gray-900/60" : "border-red-500/30 bg-red-500/5"}`}
+                className={`rounded-xl border bg-panel p-4 ${ok ? "border-line" : user === null ? "border-caution/60" : "border-danger/60"}`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <p className="text-xs text-gray-500">
-                    Q{i + 1} · {CAT_NAME[q.category]} {q.topic ? `· ${q.topic}` : ""} · {"★".repeat(q.difficulty)}
-                    {flags[i] && <span className="ml-1.5 text-orange-400">🚩見直し</span>}
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                    <span className="tabular-nums">Q{i + 1}</span>
+                    <CategoryLabel id={q.category} />
+                    {q.topic && <span>{q.topic}</span>}
+                    <span>{"★".repeat(q.difficulty)}</span>
+                    {flags[i] && <span className="text-primary font-bold">⚑ 見直し</span>}
                   </p>
-                  <Link
-                    href={`/learn/${q.grade}/${q.category}`}
-                    className="text-[11px] text-amber-400/80 hover:text-amber-300 hover:underline shrink-0"
-                  >
+                  <Link href={`/learn/${q.grade}/${q.category}`} className="text-xs text-info hover:underline shrink-0">
                     関連テキスト →
                   </Link>
                 </div>
-                <p className="text-sm text-gray-100 leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
+                <p className="text-base text-ink leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
                 <div className="space-y-1.5 mb-3">
                   {q.options.map((opt, oi) => {
                     const isAns = oi === q.answer;
                     const isUser = oi === user;
-                    let cls = "text-gray-500";
-                    if (isAns) cls = "text-green-300 font-semibold";
-                    else if (isUser) cls = "text-red-300 line-through";
+                    let cls = "text-muted";
+                    if (isAns) cls = "text-success font-semibold";
+                    else if (isUser) cls = "text-danger line-through";
                     return (
-                      <p key={oi} className={`text-xs ${cls}`}>
-                        <span className="font-mono mr-1.5 opacity-60">{String.fromCharCode(65 + oi)}.</span>
+                      <p key={oi} className={`text-sm ${cls}`}>
+                        <span className="font-mono mr-1.5">{String.fromCharCode(65 + oi)}.</span>
                         {opt}
-                        {isAns && <span className="ml-2 text-green-500">✓ 正解</span>}
-                        {isUser && !isAns && <span className="ml-2 text-red-500">← あなたの解答</span>}
+                        {isAns && <span className="ml-2">✓ 正解</span>}
+                        {isUser && !isAns && <span className="ml-2">← あなたの解答</span>}
                       </p>
                     );
                   })}
-                  {user === null && <p className="text-xs text-gray-600 italic">（未回答）</p>}
+                  {user === null && <p className="text-sm text-caution">（未回答）</p>}
                 </div>
-                <p className="text-xs text-gray-300 leading-relaxed bg-gray-950/60 rounded-lg p-3 border border-gray-800">
-                  <span className="font-bold text-amber-400">解説：</span>
+                <p className="text-sm text-ink leading-relaxed rounded-lg p-3 border border-info/40 bg-info/10">
+                  <span className="font-bold text-info">解説：</span>
                   {q.explanation}
                 </p>
               </div>

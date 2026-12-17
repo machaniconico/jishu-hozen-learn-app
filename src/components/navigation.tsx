@@ -2,133 +2,194 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SearchModal } from "@/components/search-modal";
+import {
+  BookIcon,
+  ChartIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  MenuIcon,
+  PencilIcon,
+  SearchIcon,
+  TodayIcon,
+  WrenchIcon,
+} from "@/components/icons";
+import { notifyProgressChange, useTargetGrade } from "@/lib/client-state";
+import { setTargetGrade } from "@/lib/progress";
+import { CATEGORIES, type Grade } from "@/lib/lessons-data";
 
-const TOP_ITEMS = [
-  { href: "/", label: "ホーム" },
-  { href: "/exam", label: "本番モード" },
-  { href: "/dashboard", label: "進捗" },
+interface NavItem {
+  href: string;
+  label: string;
+}
+
+const PRACTICE_ITEMS: NavItem[] = [
+  { href: "/exam", label: "本番モード（学科模試）" },
+  { href: "/past-exam", label: "予想模擬試験（全6回）" },
+  { href: "/quiz", label: "一問一答・ランダムクイズ" },
+  { href: "/calc-drill", label: "計算ドリル" },
+  { href: "/practical", label: "実技（記述）対策" },
+  { href: "/review", label: "今日の点検・復習" },
 ];
 
-const STUDY_ITEMS = [
-  { href: "/flashcards", label: "フラッシュカード" },
+const RESOURCE_ITEMS: NavItem[] = [
   { href: "/glossary", label: "用語集" },
+  { href: "/flashcards", label: "フラッシュカード" },
   { href: "/cheatsheet", label: "直前まとめ" },
   { href: "/syllabus", label: "出題範囲" },
 ];
 
-const NAV_GROUPS = [
-  {
-    label: "2級",
-    color: "green",
-    items: [
-      { href: "/learn/2/seisan-kihon", label: "生産の基本" },
-      { href: "/learn/2/loss-efficiency", label: "ロスと効率化" },
-      { href: "/learn/2/jishu-hozen", label: "自主保全活動" },
-      { href: "/learn/2/kaizen-kaiseki", label: "改善・解析" },
-      { href: "/learn/2/setsubi-hozen", label: "設備保全の基礎" },
+function textItems(grade: Grade): NavItem[][] {
+  const other: Grade = grade === "2" ? "1" : "2";
+  return [
+    [
+      { href: `/grade/${grade}`, label: `${grade}級テキスト目次` },
+      ...CATEGORIES.map((c) => ({ href: `/learn/${grade}/${c.id}`, label: c.name })),
     ],
-  },
-  {
-    label: "1級",
-    color: "red",
-    items: [
-      { href: "/learn/1/seisan-kihon", label: "生産の基本" },
-      { href: "/learn/1/loss-efficiency", label: "ロスと効率化" },
-      { href: "/learn/1/jishu-hozen", label: "自主保全活動" },
-      { href: "/learn/1/kaizen-kaiseki", label: "改善・解析" },
-      { href: "/learn/1/setsubi-hozen", label: "設備保全の基礎" },
-    ],
-  },
-  {
-    label: "演習",
-    color: "amber",
-    items: [
-      { href: "/exam", label: "本番モード（学科模試）" },
-      { href: "/past-exam", label: "予想模擬試験（全6回）" },
-      { href: "/quiz", label: "一問一答・ランダムクイズ" },
-      { href: "/calc-drill", label: "計算ドリル" },
-      { href: "/practical", label: "実技（記述）対策" },
-      { href: "/review", label: "復習リスト" },
-    ],
-  },
-];
+    RESOURCE_ITEMS,
+    [{ href: `/grade/${other}`, label: `${other}級テキスト目次` }],
+  ];
+}
 
-type NavGroup = typeof NAV_GROUPS[number];
+type Section = "today" | "text" | "practice" | "record";
 
-function DropdownGroup({
-  group,
-  isActive,
+const SECTION_PATHS: Record<Exclude<Section, "today">, string[]> = {
+  text: ["/grade", "/learn", "/glossary", "/flashcards", "/cheatsheet", "/syllabus"],
+  practice: ["/exam", "/past-exam", "/quiz", "/calc-drill", "/practical", "/review"],
+  record: ["/dashboard"],
+};
+
+function sectionOf(pathname: string): Section | null {
+  if (pathname === "/") return "today";
+  const entry = Object.entries(SECTION_PATHS).find(([, paths]) =>
+    paths.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+  );
+  return (entry?.[0] as Section | undefined) ?? null;
+}
+
+const topClass = (active: boolean) =>
+  `inline-flex min-h-11 items-center gap-1 px-3 rounded-lg text-sm font-bold whitespace-nowrap ${
+    active ? "bg-primary/15 text-ink" : "text-muted hover:text-ink hover:bg-raised"
+  }`;
+
+const itemClass = (active: boolean) =>
+  `flex min-h-11 items-center px-3 text-sm ${
+    active ? "bg-primary/15 text-ink font-bold" : "text-ink hover:bg-raised"
+  }`;
+
+function Dropdown({
+  label,
+  active,
+  groups,
+  pathname,
 }: {
-  group: NavGroup;
-  isActive: (href: string) => boolean;
+  label: string;
+  active: boolean;
+  groups: NavItem[][];
+  pathname: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const hasActiveItem = group.items.some((item) => isActive(item.href));
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const activeColorMap: Record<string, string> = {
-    green: "bg-green-500/20 text-green-400",
-    red: "bg-red-500/20 text-red-400",
-    amber: "bg-amber-500/20 text-amber-400",
-  };
-  const activeCls = activeColorMap[group.color] ?? activeColorMap.amber;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
   return (
-    <div ref={ref} className="relative">
+    <div
+      ref={ref}
+      className="relative"
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
-        onClick={() => setOpen(!open)}
-        className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
-          hasActiveItem
-            ? activeCls
-            : "text-gray-400 hover:text-gray-100 hover:bg-gray-800"
-        }`}
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className={topClass(active)}
       >
-        {group.label}
-        <svg
-          className={`w-3 h-3 transition-transform ${open ? "rotate-180" : ""}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
+        {label}
+        <ChevronDownIcon className={`w-3.5 h-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && (
-        <div className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg shadow-xl py-1 min-w-[180px] z-50">
-          {group.items.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setOpen(false)}
-              className={`block px-3 py-2 text-xs transition-colors ${
-                isActive(item.href)
-                  ? activeCls
-                  : "text-gray-300 hover:text-gray-100 hover:bg-gray-700"
-              }`}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </div>
-      )}
+      <div
+        id={panelId}
+        hidden={!open}
+        className="absolute top-full left-0 mt-1 min-w-[15rem] max-h-[calc(100vh-var(--header-h)-1rem)] overflow-y-auto rounded-lg border border-line bg-panel py-1 shadow-xl z-50"
+      >
+        {groups.map((items, i) => (
+          <ul key={i} className={i > 0 ? "border-t border-line mt-1 pt-1" : undefined}>
+            {items.map((item) => (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={() => setOpen(false)}
+                  aria-current={pathname === item.href ? "page" : undefined}
+                  className={itemClass(pathname === item.href)}
+                >
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GradeSwitcher({ target }: { target: Grade | null }) {
+  const pick = (grade: Grade) => {
+    if (!setTargetGrade(grade).ok) {
+      window.alert("受験級を保存できませんでした。ブラウザの保存設定を確認してください。");
+      return;
+    }
+    notifyProgressChange();
+  };
+  return (
+    <div role="group" aria-label="受験級" className="flex shrink-0 rounded-lg border border-line overflow-hidden">
+      {(["2", "1"] as Grade[]).map((g) => (
+        <button
+          key={g}
+          type="button"
+          onClick={() => pick(g)}
+          aria-pressed={target === g}
+          className={`min-h-11 min-w-11 px-2 text-sm font-bold tabular-nums ${
+            target === g ? "bg-primary text-on-primary" : "text-muted hover:text-ink hover:bg-raised"
+          }`}
+        >
+          {g}級
+        </button>
+      ))}
     </div>
   );
 }
 
 export function Navigation() {
   const pathname = usePathname();
+  const target = useTargetGrade();
+  const grade: Grade = target ?? "2";
+  const section = sectionOf(pathname);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -138,162 +199,128 @@ export function Navigation() {
         e.preventDefault();
         setSearchOpen((v) => !v);
       }
+      if (e.key === "Escape") setMobileOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  const tabs = [
+    { id: "today", href: "/", label: "今日", Icon: TodayIcon },
+    { id: "text", href: `/grade/${grade}`, label: "テキスト", Icon: BookIcon },
+    { id: "practice", href: "/exam", label: "演習", Icon: PencilIcon },
+    { id: "record", href: "/dashboard", label: "記録", Icon: ChartIcon },
+  ] as const;
+
+  const menuGroups = [
+    { title: "テキスト", items: textItems(grade).flat() },
+    { title: "演習", items: PRACTICE_ITEMS },
+    { title: "記録", items: [{ href: "/dashboard", label: "学習ダッシュボード" }] },
+  ];
 
   return (
     <>
-    <header className="sticky top-0 z-50 bg-gray-900/95 backdrop-blur border-b border-gray-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-14">
-          <Link href="/" className="flex items-center gap-2 font-bold text-lg shrink-0">
-            <span className="text-2xl">🔧</span>
-            <span className="text-amber-400">自主保全士</span>
-            <span className="hidden sm:inline text-gray-500 text-sm font-medium">検定対策テキスト</span>
+      <header className="sticky top-0 z-50 h-[var(--header-h)] pt-[env(safe-area-inset-top)] bg-panel border-b border-line">
+        <div className="max-w-7xl mx-auto h-full px-2 sm:px-6 lg:px-8 flex items-center gap-1">
+          <Link href="/" className="flex min-h-11 items-center gap-1.5 font-bold text-sm sm:text-base text-ink shrink-0">
+            <WrenchIcon className="w-5 h-5 text-primary" />
+            <span className="sr-only min-[360px]:not-sr-only">自主保全士</span>
           </Link>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <nav aria-label="メイン" className="hidden md:flex items-center gap-1 ml-3">
+            <Link href="/" className={topClass(section === "today")} aria-current={section === "today" ? "page" : undefined}>
+              今日
+            </Link>
+            <Dropdown label="テキスト" active={section === "text"} groups={textItems(grade)} pathname={pathname} />
+            <Dropdown label="演習" active={section === "practice"} groups={[PRACTICE_ITEMS]} pathname={pathname} />
+            <Link href="/dashboard" className={topClass(section === "record")} aria-current={section === "record" ? "page" : undefined}>
+              記録
+            </Link>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:border-amber-500/50 hover:text-amber-300 transition-colors"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 rounded-lg text-sm text-muted hover:text-ink hover:bg-raised"
               aria-label="テキスト・用語を検索"
+              aria-keyshortcuts="Control+K Meta+K"
             >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <span className="hidden sm:inline">検索・付箋</span>
-              <kbd className="hidden lg:inline px-1.5 py-0.5 text-[10px] bg-gray-900 rounded border border-gray-700 text-gray-500">
-                ⌘K
-              </kbd>
+              <SearchIcon />
+              <span className="hidden lg:inline">検索</span>
+              <kbd className="hidden lg:inline px-1.5 py-0.5 text-xs rounded border border-line">⌘K</kbd>
             </button>
+            <GradeSwitcher target={target} />
             <ThemeToggle />
             <button
-              onClick={() => setMobileOpen(!mobileOpen)}
-              className="md:hidden p-2 rounded-md text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
-              aria-label="メニューを開く"
+              type="button"
+              onClick={() => setMobileOpen((v) => !v)}
+              className="md:hidden inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted hover:text-ink hover:bg-raised"
+              aria-label={mobileOpen ? "メニューを閉じる" : "メニューを開く"}
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-menu"
             >
-              {mobileOpen ? (
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              ) : (
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-              )}
+              {mobileOpen ? <CloseIcon /> : <MenuIcon />}
             </button>
           </div>
         </div>
+      </header>
 
-        <nav className="hidden md:flex flex-wrap items-center gap-0.5 pb-1">
-          {TOP_ITEMS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`px-2.5 py-1.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
-                isActive(item.href)
-                  ? "bg-amber-500/20 text-amber-400"
-                  : "text-gray-400 hover:text-gray-100 hover:bg-gray-800"
-              }`}
-            >
-              {item.label}
-            </Link>
-          ))}
-          <span className="mx-1 text-gray-700">|</span>
-          {NAV_GROUPS.map((group) => (
-            <DropdownGroup key={group.label} group={group} isActive={isActive} />
-          ))}
-          <span className="mx-1 text-gray-700">|</span>
-          {STUDY_ITEMS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`px-2.5 py-1.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
-                isActive(item.href)
-                  ? "bg-amber-500/20 text-amber-400"
-                  : "text-gray-400 hover:text-gray-100 hover:bg-gray-800"
-              }`}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-      </div>
-
-      {mobileOpen && (
-        <div className="md:hidden border-t border-gray-800 bg-gray-900 max-h-[80vh] overflow-y-auto">
-          <div className="px-4 py-4 space-y-1">
-            {TOP_ITEMS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={`block px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                  isActive(item.href)
-                    ? "bg-amber-500/20 text-amber-400"
-                    : "text-gray-300 hover:text-gray-100 hover:bg-gray-800"
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </div>
-          <div className="border-t border-gray-800 px-4 py-4 space-y-4">
-            {NAV_GROUPS.map((group) => (
-              <div key={group.label}>
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">
-                  {group.label}
-                </p>
-                <div className="space-y-0.5">
-                  {group.items.map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={`block px-3 py-1.5 rounded text-sm transition-colors ${
-                        isActive(item.href)
-                          ? "bg-amber-500/20 text-amber-400"
-                          : "text-gray-400 hover:text-gray-100 hover:bg-gray-800"
-                      }`}
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <div>
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">
-                学習モード
-              </p>
-              <div className="space-y-0.5">
-                {STUDY_ITEMS.map((item) => (
+      {/* ヘッダーの高さを固定するため、メニューは別レイヤーに出す */}
+      <div
+        id="mobile-menu"
+        hidden={!mobileOpen}
+        className="md:hidden fixed inset-x-0 top-[var(--header-h)] bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 overflow-y-auto bg-panel px-3 py-3 space-y-4"
+      >
+        {menuGroups.map((group) => (
+          <div key={group.title}>
+            <p className="px-3 text-xs font-semibold text-muted mb-1">{group.title}</p>
+            <ul>
+              {group.items.map((item) => (
+                <li key={item.href}>
                   <Link
-                    key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className={`block px-3 py-1.5 rounded text-sm transition-colors ${
-                      isActive(item.href)
-                        ? "bg-amber-500/20 text-amber-400"
-                        : "text-gray-400 hover:text-gray-100 hover:bg-gray-800"
-                    }`}
+                    aria-current={pathname === item.href ? "page" : undefined}
+                    className={`${itemClass(pathname === item.href)} rounded-lg`}
                   >
                     {item.label}
                   </Link>
-                ))}
-              </div>
-            </div>
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
-      )}
-    </header>
-    <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+        ))}
+      </div>
+
+      <nav
+        aria-label="下部タブ"
+        className="app-tabbar md:hidden print:hidden fixed inset-x-0 bottom-0 z-40 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
+      >
+        <ul className="grid grid-cols-4 h-[var(--tabbar-h)]">
+          {tabs.map(({ id, href, label, Icon }) => (
+            <li key={id} className="h-full">
+              <Link
+                href={href}
+                onClick={() => setMobileOpen(false)}
+                aria-current={section === id ? "page" : undefined}
+                className={`flex h-full flex-col items-center justify-center gap-0.5 text-xs font-bold border-t-2 ${
+                  section === id ? "border-primary text-primary" : "border-transparent text-muted"
+                }`}
+              >
+                <Icon />
+                {label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
     </>
   );
 }

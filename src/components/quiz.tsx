@@ -28,7 +28,7 @@ const colorMap: Record<string, string> = {
 const correctClass = "bg-green-500/20 border-green-500 text-green-300";
 const wrongClass = "bg-red-500/20 border-red-500 text-red-300";
 const defaultClass =
-  "bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-500 hover:bg-gray-700";
+  "bg-raised border-line text-ink hover:border-gray-500 hover:bg-raised";
 
 export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
   const [selected, setSelected] = useState<(number | null)[]>(
@@ -82,9 +82,9 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
 
       <div className="space-y-6">
         {questions.map((q, qIdx) => (
-          <div key={qIdx} className="bg-gray-800/50 rounded-xl p-5 border border-gray-700">
-            <p className="text-gray-100 font-medium mb-4 leading-relaxed">
-              <span className="text-gray-500 mr-2">Q{qIdx + 1}.</span>
+          <div key={qIdx} className="bg-raised rounded-xl p-5 border border-line">
+            <p className="text-ink text-base font-medium mb-4 leading-relaxed">
+              <span className="text-muted mr-2">Q{qIdx + 1}.</span>
               {q.question}
             </p>
             <div className="space-y-2">
@@ -96,7 +96,7 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
                   } else if (optIdx === selected[qIdx] && selected[qIdx] !== q.answer) {
                     cls = wrongClass;
                   } else {
-                    cls = "bg-gray-800 border-gray-700 text-gray-500";
+                    cls = "bg-raised border-line text-muted";
                   }
                 } else if (selected[qIdx] === optIdx) {
                   cls = accentClass;
@@ -107,7 +107,7 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
                     key={optIdx}
                     onClick={() => handleSelect(qIdx, optIdx)}
                     disabled={submitted}
-                    className={`w-full text-left px-4 py-2.5 rounded-lg border text-sm transition-colors ${cls}`}
+                    className={`w-full min-h-11 text-left px-4 py-2.5 rounded-lg border text-base transition-colors ${cls}`}
                   >
                     <span className="font-mono mr-2 opacity-60">
                       {String.fromCharCode(65 + optIdx)}.
@@ -118,9 +118,9 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
               })}
             </div>
             {submitted && q.explanation && (
-              <div className="mt-3 p-3 bg-gray-900 rounded-lg border border-gray-700">
-                <p className="text-xs text-gray-400 leading-relaxed">
-                  <span className="font-semibold text-gray-300 mr-1">解説:</span>
+              <div className="mt-3 p-3 bg-panel rounded-lg border border-line">
+                <p className="text-sm text-muted leading-relaxed">
+                  <span className="font-semibold text-ink mr-1">解説:</span>
                   {q.explanation}
                 </p>
               </div>
@@ -133,7 +133,7 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
         <button
           onClick={handleSubmit}
           disabled={selected.some((s) => s === null)}
-          className="w-full py-3 rounded-xl font-semibold text-sm transition-colors bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed text-white"
+          className="w-full py-3 rounded-xl font-bold text-sm bg-primary hover:bg-primary-hover disabled:bg-raised disabled:text-muted disabled:cursor-not-allowed text-on-primary"
         >
           {selected.some((s) => s === null)
             ? `あと${selected.filter((s) => s === null).length}問回答してください`
@@ -150,7 +150,7 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
                 : "bg-red-500/10 border-red-500"
             }`}
           >
-            <p className="text-2xl font-bold text-gray-100">
+            <p className="text-2xl font-bold text-ink">
               {score} / {questions.length}
             </p>
             <p
@@ -171,7 +171,7 @@ export function Quiz({ questions, color = "amber", onComplete }: QuizProps) {
           </div>
           <button
             onClick={handleReset}
-            className="w-full py-3 rounded-xl font-semibold text-sm transition-colors bg-gray-700 hover:bg-gray-600 text-gray-200"
+            className="w-full py-3 rounded-xl font-semibold text-sm transition-colors bg-raised hover:bg-raised text-ink"
           >
             もう一度挑戦する
           </button>

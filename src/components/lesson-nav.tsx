@@ -18,14 +18,14 @@ export function LessonNav({ lessons, currentId, basePath }: LessonNavProps) {
       {prev ? (
         <Link
           href={`${basePath}/${prev.id}`}
-          className="flex items-center gap-2 p-4 rounded-xl bg-gray-800/50 border border-gray-700 hover:bg-gray-800 hover:border-gray-600 transition-colors"
+          className="flex items-center gap-2 p-4 rounded-xl bg-raised border border-line hover:bg-raised hover:border-line transition-colors"
         >
-          <svg className="w-5 h-5 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <svg className="w-5 h-5 text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
           </svg>
           <div className="min-w-0 text-left">
-            <p className="text-xs text-gray-500 mb-0.5">前のレッスン</p>
-            <p className="text-sm text-gray-200 truncate">{prev.title}</p>
+            <p className="text-xs text-muted mb-0.5">前のレッスン</p>
+            <p className="text-sm text-ink truncate">{prev.title}</p>
           </div>
         </Link>
       ) : (
@@ -34,13 +34,13 @@ export function LessonNav({ lessons, currentId, basePath }: LessonNavProps) {
       {next ? (
         <Link
           href={`${basePath}/${next.id}`}
-          className="flex items-center justify-end gap-2 p-4 rounded-xl bg-gray-800/50 border border-gray-700 hover:bg-gray-800 hover:border-gray-600 transition-colors"
+          className="flex items-center justify-end gap-2 p-4 rounded-xl bg-raised border border-line hover:bg-raised hover:border-line transition-colors"
         >
           <div className="min-w-0 text-right">
-            <p className="text-xs text-gray-500 mb-0.5">次のレッスン</p>
-            <p className="text-sm text-gray-200 truncate">{next.title}</p>
+            <p className="text-xs text-muted mb-0.5">次のレッスン</p>
+            <p className="text-sm text-ink truncate">{next.title}</p>
           </div>
-          <svg className="w-5 h-5 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <svg className="w-5 h-5 text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
         </Link>

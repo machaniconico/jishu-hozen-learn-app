@@ -4,14 +4,25 @@
   --background: #030712;
   --foreground: #f3f4f6;
   --focus-ring: #fbbf24;
-  /* アプリヘッダーの高さ（sticky 要素の起点） */
-  --header-h: 3.5rem;
-}
+  /* アプリヘッダーの高さ（sticky 要素の起点）。ヘッダー本体も同じ値で高さを決める */
+  --header-h: calc(3.5rem + env(safe-area-inset-top, 0px));
+  /* モバイル下部バー（タブ / 演習操作）の高さ */
+  --tabbar-h: 3.5rem;
 
-@media (min-width: 48rem) {
-  :root {
-    --header-h: 5.5rem;
-  }
+  /* 役割トークン。色の意味: 緑=正解/完了・赤=不正解/禁止・黄=注意・橙=主操作・青=解説/リンク */
+  --surface: #030712;
+  --panel: #111827;
+  --raised: #1f2937;
+  --line: #374151;
+  --ink: #f3f4f6;
+  --muted: #9ca3af;
+  --primary: #f97316;
+  --primary-hover: #fb923c;
+  --on-primary: #0b0f19;
+  --success: #4ade80;
+  --danger: #f87171;
+  --caution: #facc15;
+  --info: #60a5fa;
 }
 
 @theme inline {
@@ -19,6 +30,19 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-caution: var(--caution);
+  --color-info: var(--info);
 }
 
 html.dark {
@@ -37,6 +61,20 @@ html.light {
   --background: #fafaf7;
   --foreground: #1c1917;
   --focus-ring: #b45309;
+
+  --surface: #fafaf7;
+  --panel: #ffffff;
+  --raised: #efeeeb;
+  --line: #d6d3d1;
+  --ink: #111827;
+  --muted: #4b5563;
+  --primary: #c2410c;
+  --primary-hover: #9a3412;
+  --on-primary: #ffffff;
+  --success: #166534;
+  --danger: #b91c1c;
+  --caution: #854d0e;
+  --info: #1d4ed8;
 
   --color-gray-100: #111827;
   --color-gray-200: #1f2937;
@@ -107,8 +145,31 @@ html.light .bg-clip-text {
 }
 
 body {
-  font-family: var(--font-sans), "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans), var(--font-biz-udpgothic), "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, -apple-system, sans-serif;
   text-rendering: optimizeLegibility;
+}
+
+/* 左右のセーフエリア（横向きのノッチ端末） */
+body {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* モバイルは下部固定バーの分だけ本文末尾を空ける */
+@media (max-width: 47.99rem) {
+  body {
+    padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* 演習中など文脈操作バーがある画面では、タブバーを二重に出さない */
+body[data-context-bar] .app-tabbar {
+  display: none;
+}
+
+/* 静的書き出しの初回訪問ビュー: 学習記録がある端末では描画前に隠す */
+html[data-returning] .first-visit-prerender {
+  visibility: hidden;
 }
 
 /* キーボード操作時のフォーカスリング */
@@ -251,6 +312,18 @@ html.light .lesson-diagram {
   html.dark,
   html.light {
     color-scheme: light;
+    --surface: #ffffff;
+    --panel: #ffffff;
+    --raised: #f3f4f6;
+    --line: #d1d5db;
+    --ink: #111827;
+    --muted: #374151;
+    --primary: #9a3412;
+    --on-primary: #ffffff;
+    --success: #166534;
+    --danger: #991b1b;
+    --caution: #854d0e;
+    --info: #1e40af;
     --color-gray-100: #111827;
     --color-gray-200: #1f2937;
     --color-gray-300: #1f2937;
@@ -308,6 +381,7 @@ html.light .lesson-diagram {
   }
   header,
   footer,
+  .app-tabbar,
   .print\:hidden {
     display: none !important;
   }

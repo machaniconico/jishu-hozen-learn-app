@@ -8,20 +8,10 @@ import type { Lesson } from "@/lib/lessons-data";
 interface LessonListProps {
   lessons: Lesson[];
   basePath: string;
-  color?: string;
   categoryId: string;
 }
 
-const colorMap: Record<string, string> = {
-  amber: "bg-amber-500 text-black",
-  orange: "bg-orange-500 text-white",
-  green: "bg-green-500 text-white",
-  blue: "bg-blue-500 text-white",
-  red: "bg-red-500 text-white",
-  purple: "bg-purple-500 text-white",
-};
-
-export function LessonList({ lessons, basePath, color = "amber", categoryId }: LessonListProps) {
+export function LessonList({ lessons, basePath, categoryId }: LessonListProps) {
   const [completed, setCompleted] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -43,10 +33,9 @@ export function LessonList({ lessons, basePath, color = "amber", categoryId }: L
   }, [categoryId, lessons]);
 
   const sorted = [...lessons].sort((a, b) => a.order - b.order);
-  const numberColor = colorMap[color] ?? colorMap.amber;
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       {sorted.map((lesson) => {
         const done = completed.has(lesson.id);
         return (
@@ -55,30 +44,30 @@ export function LessonList({ lessons, basePath, color = "amber", categoryId }: L
             href={`${basePath}/${lesson.id}`}
             className={`group flex items-start gap-3 px-4 py-3 rounded-xl border transition-colors ${
               done
-                ? "bg-green-500/5 border-green-500/30 hover:bg-green-500/10"
-                : "bg-gray-800/50 border-gray-700 hover:bg-gray-800 hover:border-gray-600"
+                ? "bg-success/5 border-success/50 hover:bg-success/10"
+                : "bg-raised border-line hover:bg-raised hover:border-line"
             }`}
           >
             <span
-              className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold mt-0.5 ${numberColor}`}
+              className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold mt-0.5 tabular-nums ${done ? "bg-success/15 text-success" : "bg-panel text-ink border border-line"}`}
             >
               {lesson.order}
             </span>
             <div className="min-w-0 flex-1">
               <p
                 className={`text-sm font-medium truncate transition-colors ${
-                  done ? "text-green-400" : "text-gray-200 group-hover:text-gray-100"
+                  done ? "text-success" : "text-ink"
                 }`}
               >
                 {lesson.title}
               </p>
-              <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">
+              <p className="text-xs text-muted mt-0.5 line-clamp-1">
                 {lesson.description}
               </p>
             </div>
             {done && (
               <svg
-                className="w-4 h-4 text-green-400 shrink-0 mt-1"
+                className="w-4 h-4 text-success shrink-0 mt-1"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"

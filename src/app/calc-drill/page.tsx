@@ -7,7 +7,7 @@ import {
   type CalcProblem,
   type CalcTopicId,
 } from "@/lib/calc-generator";
-import { recordStudyToday } from "@/lib/progress";
+import { recordCalcAttempt } from "@/lib/progress";
 
 const COUNT_OPTIONS = [5, 10, 20] as const;
 const ALL_TOPIC_IDS = CALC_TOPICS.map((t) => t.id);
@@ -73,7 +73,8 @@ export default function CalcDrillPage() {
   const handleScore = () => {
     if (!problems || !allAnswered) return;
     setScored(true);
-    recordStudyToday();
+    // 単元別の正答率（学習日の記録も含む）
+    problems.forEach((p, i) => recordCalcAttempt(p.topic, selected[i] === p.answer));
   };
 
   // -------------------------------------------------------------------------
@@ -82,7 +83,7 @@ export default function CalcDrillPage() {
   if (problems === null) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-10">
-        <h1 className="text-3xl font-extrabold text-amber-400 mb-3">計算ドリル</h1>
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-ink mb-3">計算ドリル</h1>
         <p className="text-gray-400 mb-8">
           毎回ランダムで数値が変わる計算問題。設備総合効率・稼働率・タクトタイム・MTBF/MTTR・
           オームの法則・電力・信頼度・不良率など、本番の計算問題対策を無限に繰り返せます。
@@ -127,7 +128,7 @@ export default function CalcDrillPage() {
               })}
             </div>
             {selectedTopics.length === 0 && (
-              <p className="mt-2 text-xs text-gray-500">未選択のときは全単元から出題します。</p>
+              <p className="mt-2 text-xs text-muted">未選択のときは全単元から出題します。</p>
             )}
           </div>
 
@@ -152,7 +153,7 @@ export default function CalcDrillPage() {
 
           <button
             onClick={start}
-            className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-base transition-colors"
+            className="w-full py-3.5 rounded-xl bg-primary hover:bg-primary-hover text-on-primary font-bold text-base transition-colors"
           >
             {count}問でスタート →
           </button>
@@ -172,7 +173,7 @@ export default function CalcDrillPage() {
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-100">
           計算ドリル
-          <span className="ml-3 text-sm text-gray-500 font-normal">{total}問</span>
+          <span className="ml-3 text-sm text-muted font-normal">{total}問</span>
         </h1>
         <button
           onClick={backToConfig}
@@ -186,12 +187,12 @@ export default function CalcDrillPage() {
         {problems.map((p, qIdx) => (
           <div key={qIdx} className="bg-gray-900 rounded-2xl p-5 border border-gray-800">
             <div className="mb-3">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[11px] font-semibold">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-semibold">
                 {p.topicLabel}
               </span>
             </div>
             <p className="text-gray-100 font-medium mb-4 leading-relaxed">
-              <span className="text-gray-500 mr-2">Q{qIdx + 1}.</span>
+              <span className="text-muted mr-2">Q{qIdx + 1}.</span>
               {p.question}
             </p>
             <div className="space-y-2">
@@ -204,7 +205,7 @@ export default function CalcDrillPage() {
                   } else if (optIdx === selected[qIdx] && selected[qIdx] !== p.answer) {
                     cls = "bg-red-500/20 border-red-500 text-red-300";
                   } else {
-                    cls = "bg-gray-800 border-gray-700 text-gray-500";
+                    cls = "bg-gray-800 border-gray-700 text-muted";
                   }
                 } else if (selected[qIdx] === optIdx) {
                   cls = "bg-amber-500/20 border-amber-500 text-amber-400";
@@ -251,7 +252,7 @@ export default function CalcDrillPage() {
           <button
             onClick={handleScore}
             disabled={!allAnswered}
-            className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed text-gray-950 font-bold text-base transition-colors"
+            className="w-full py-3.5 rounded-xl bg-primary hover:bg-primary-hover disabled:bg-raised disabled:text-muted disabled:cursor-not-allowed text-on-primary font-bold text-base transition-colors"
           >
             {allAnswered ? "採点する" : `あと${unanswered}問 回答してください`}
           </button>
@@ -284,7 +285,7 @@ export default function CalcDrillPage() {
             <div className="flex flex-col sm:flex-row gap-3">
               <button
                 onClick={regenerate}
-                className="flex-1 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-sm transition-colors"
+                className="flex-1 py-3 rounded-xl bg-primary hover:bg-primary-hover text-on-primary font-bold text-sm transition-colors"
               >
                 もう一度（新しい問題）
               </button>

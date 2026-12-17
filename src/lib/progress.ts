@@ -52,6 +52,8 @@ export interface UserProgress {
   reviewState?: Record<string, ReviewItemState>;
   calcStats?: Record<string, AnswerStat>;
   completedAttemptIds?: string[];
+  /** 再開できる演習で、復習へ記録済みの設問（直近分のみ。古い順） */
+  recordedOutcomes?: { attemptId: string; questionIds: string[] }[];
   schemaVersion: 2;
   categories: Record<string, CategoryProgress>;
   pastExamScores?: Record<string, { score: number; total: number; date: string }>;
@@ -98,6 +100,7 @@ export type ImportResult =
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
+const MAX_RECORDED_ATTEMPTS = 20;
 
 export function jstDateKey(date = new Date()): string {
   return new Date(date.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -157,6 +160,9 @@ function validShape(p: Record<string, unknown>): boolean {
     && (p.dailyReviewLimit === undefined || validLimit(p.dailyReviewLimit))
     && (p.completedAttemptIds === undefined || (Array.isArray(p.completedAttemptIds)
       && p.completedAttemptIds.every((id) => typeof id === "string")))
+    && (p.recordedOutcomes === undefined || (Array.isArray(p.recordedOutcomes)
+      && p.recordedOutcomes.every((entry) => isObject(entry) && typeof entry.attemptId === "string"
+        && Array.isArray(entry.questionIds) && entry.questionIds.every((id) => typeof id === "string"))))
     && (p.reviewState === undefined || (isObject(p.reviewState)
       && Object.values(p.reviewState).every(validReviewItem)))
     && (lessonNotes === undefined || (isObject(lessonNotes)
@@ -567,13 +573,28 @@ function reviewOverdueDays({ box, dueDate, reason, lastPromotedDate }: ReviewIte
   return (Date.parse(today) - Date.parse(dueDate)) / DAY_MS + advance;
 }
 
+/**
+ * attemptId を渡すと、同じ演習の同じ設問は 1 回だけ記録する（2 回目以降は何もせず ok）。
+ * 記録済みの印は成績と同じ 1 回の書き込みで保存するので、中断データの保存に失敗しても二重計上しない。
+ */
 export function recordReviewOutcome(
   questionId: string,
-  outcome: "correct" | "wrong" | "flagged-correct" | "unanswered"
+  outcome: "correct" | "wrong" | "flagged-correct" | "unanswered",
+  attemptId?: string
 ): SaveResult {
   return updateProgress((p) => {
     if (!validId(questionId) || !["correct", "wrong", "flagged-correct", "unanswered"].includes(outcome)) {
       return "invalid-argument";
+    }
+    if (attemptId !== undefined) {
+      if (!validId(attemptId)) return "invalid-argument";
+      const entries = p.recordedOutcomes ?? [];
+      const done = entries.find((entry) => entry.attemptId === attemptId)?.questionIds ?? [];
+      if (done.includes(questionId)) return "skip";
+      p.recordedOutcomes = [
+        ...entries.filter((entry) => entry.attemptId !== attemptId),
+        { attemptId, questionIds: [...done, questionId] },
+      ].slice(-MAX_RECORDED_ATTEMPTS);
     }
     const now = new Date();
     const today = jstDateKey(now);

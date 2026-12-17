@@ -8,7 +8,7 @@ export function ThemeToggle() {
   return (
     <button
       onClick={toggleTheme}
-      className="p-2 rounded-md text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
+      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted hover:text-ink hover:bg-raised"
       aria-label={theme === "dark" ? "ライトモードに切替" : "ダークモードに切替"}
     >
       {theme === "dark" ? (

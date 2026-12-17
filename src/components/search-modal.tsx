@@ -18,6 +18,7 @@ export function SearchModal({
   const [query, setQuery] = useState("");
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -26,8 +27,23 @@ export function SearchModal({
   }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && open) onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      const panel = panelRef.current;
+      // ネイティブの確認ダイアログが上に出ている間は、そちらのフォーカス拘束に任せる
+      if (e.key !== "Tab" || !panel || document.querySelector("dialog[open]")) return;
+      const items = panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input");
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!panel.contains(active) || active === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -72,12 +88,16 @@ export function SearchModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-2xl bg-gray-900 border border-gray-700 shadow-2xl overflow-hidden"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="サイト内検索"
+        className="w-full max-w-2xl rounded-2xl bg-panel border border-line shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search input */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-gray-800">
-          <svg className="w-5 h-5 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-line">
+          <svg className="w-5 h-5 text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
           <input
@@ -86,12 +106,13 @@ export function SearchModal({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="テキスト全62講・用語150語を横断検索（例: OEE、7ステップ、FRL、MTBF、第三角法）"
-            className="flex-1 bg-transparent text-sm text-gray-100 placeholder-gray-500 focus:outline-none"
+            aria-label="検索キーワード"
+            className="flex-1 min-w-0 bg-transparent text-base text-ink placeholder:text-muted focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="px-2 py-0.5 rounded bg-gray-800 text-[11px] text-gray-400 hover:text-gray-200"
+            className="px-2 py-0.5 rounded bg-raised text-xs text-muted hover:text-ink"
           >
             ESC
           </button>
@@ -103,17 +124,17 @@ export function SearchModal({
             <>
               {bookmarkedLessons.length > 0 && (
                 <div>
-                  <p className="text-xs font-bold text-amber-400 mb-2">🔖 付箋をつけたレッスン（{bookmarkedLessons.length}）</p>
+                  <p className="text-xs font-bold text-ink mb-2">付箋をつけたレッスン（{bookmarkedLessons.length}）</p>
                   <div className="space-y-1">
                     {bookmarkedLessons.map((l) => (
                       <Link
                         key={l.id}
                         href={`/learn/${l.grade}/${l.category}/${l.id}`}
                         onClick={onClose}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg hover:bg-gray-800 transition-colors"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg hover:bg-raised transition-colors"
                       >
-                        <span className="text-sm text-gray-200 font-medium">{l.title}</span>
-                        <span className="text-[11px] text-gray-500 shrink-0">
+                        <span className="text-sm text-ink font-medium">{l.title}</span>
+                        <span className="text-xs text-muted shrink-0">
                           {l.grade}級 · {CAT_MAP[l.category]?.name}
                         </span>
                       </Link>
@@ -122,7 +143,7 @@ export function SearchModal({
                 </div>
               )}
               <div>
-                <p className="text-xs font-bold text-gray-400 mb-2">よく検索されるキーワード</p>
+                <p className="text-xs font-bold text-muted mb-2">よく検索されるキーワード</p>
                 <div className="flex flex-wrap gap-1.5">
                   {["OEE", "7ステップ", "ハインリッヒ", "MTBF", "PM分析", "FRL", "パスカル", "第三角法", "バスタブ曲線", "ラダー図", "LOTO", "CBM"].map(
                     (kw) => (
@@ -130,7 +151,7 @@ export function SearchModal({
                         key={kw}
                         type="button"
                         onClick={() => setQuery(kw)}
-                        className="px-2.5 py-1 rounded-full bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:border-amber-500/50 hover:text-amber-300"
+                        className="px-2.5 py-1 rounded-full bg-raised border border-line text-xs text-ink hover:border-primary hover:text-ink"
                       >
                         {kw}
                       </button>
@@ -140,29 +161,29 @@ export function SearchModal({
               </div>
             </>
           ) : matchedLessons.length === 0 && matchedTerms.length === 0 ? (
-            <p className="text-sm text-gray-500 text-center py-8">
+            <p className="text-sm text-muted text-center py-8">
               「{query}」に一致するテキストや用語が見つかりませんでした。
             </p>
           ) : (
             <>
               {matchedLessons.length > 0 && (
                 <div>
-                  <p className="text-xs font-bold text-amber-400 mb-2">📖 テキスト（{matchedLessons.length}件）</p>
+                  <p className="text-xs font-bold text-ink mb-2">テキスト（{matchedLessons.length}件）</p>
                   <div className="space-y-1">
                     {matchedLessons.map((l) => (
                       <Link
                         key={l.id}
                         href={`/learn/${l.grade}/${l.category}/${l.id}`}
                         onClick={onClose}
-                        className="block px-3 py-2.5 rounded-xl hover:bg-gray-800 transition-colors"
+                        className="block px-3 py-2.5 rounded-xl hover:bg-raised transition-colors"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-gray-100">{l.title}</span>
-                          <span className="text-[11px] text-amber-400/80 shrink-0">
+                          <span className="text-sm font-bold text-ink">{l.title}</span>
+                          <span className="text-xs text-muted shrink-0">
                             {l.grade}級 · {CAT_MAP[l.category]?.name}
                           </span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-0.5 line-clamp-1">{l.description}</p>
+                        <p className="text-xs text-muted mt-0.5 line-clamp-1">{l.description}</p>
                       </Link>
                     ))}
                   </div>
@@ -171,17 +192,17 @@ export function SearchModal({
 
               {matchedTerms.length > 0 && (
                 <div>
-                  <p className="text-xs font-bold text-amber-400 mb-2">📚 用語集（{matchedTerms.length}件）</p>
+                  <p className="text-xs font-bold text-ink mb-2">用語集（{matchedTerms.length}件）</p>
                   <div className="space-y-1.5">
                     {matchedTerms.map((t, idx) => (
                       <Link
                         key={idx}
                         href="/glossary"
                         onClick={onClose}
-                        className="block px-3 py-2 rounded-xl bg-gray-950/60 border border-gray-800 hover:border-amber-500/40 transition-colors"
+                        className="block px-3 py-2 rounded-xl bg-surface border border-line hover:border-primary transition-colors"
                       >
-                        <p className="text-xs font-bold text-amber-300">{t.term}</p>
-                        <p className="text-xs text-gray-400 mt-0.5 line-clamp-2">{t.definition}</p>
+                        <p className="text-xs font-bold text-info">{t.term}</p>
+                        <p className="text-xs text-muted mt-0.5 line-clamp-2">{t.definition}</p>
                       </Link>
                     ))}
                   </div>

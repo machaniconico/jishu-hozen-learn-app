@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { LessonStudyShell } from "@/components/lesson-study-shell";
 import { LessonNav } from "@/components/lesson-nav";
 import { LessonCompleteButton } from "@/components/lesson-complete-button";
-import { Quiz } from "@/components/quiz";
+import { LessonQuiz } from "@/components/lesson-quiz";
 import { GradeBadge } from "@/components/difficulty-badge";
 import {
   getLesson,
@@ -41,44 +41,47 @@ export default async function LessonPage({ params }: PageProps) {
   const estMin = lesson.estimatedMinutes ?? Math.max(4, Math.ceil(lesson.sections.length * 1.2));
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-10">
-      <nav className="mb-6 text-xs text-gray-500 print:hidden">
-        <Link href="/" className="hover:text-amber-400">ホーム</Link>
+    <div className="max-w-3xl mx-auto px-4 py-10">
+      {/* 本文は 1 行あたり全角約40字 */}
+      <div className="mx-auto max-w-[40rem]">
+      <nav className="mb-6 text-xs text-muted print:hidden">
+        <Link href="/" className="hover:text-ink">ホーム</Link>
         <span className="mx-1.5">/</span>
-        <Link href={basePath} className="hover:text-amber-400">
+        <Link href={basePath} className="hover:text-ink">
           {grade}級 {categoryInfo.name}
         </Link>
         <span className="mx-1.5">/</span>
-        <span className="text-gray-400">{lesson.title}</span>
+        <span className="text-muted">{lesson.title}</span>
       </nav>
 
-      <div className="mb-8 pb-6 border-b border-gray-800">
+      <div className="mb-8 pb-6 border-b border-line">
         <div className="flex items-center gap-2 mb-3 flex-wrap">
           <GradeBadge grade={`${grade}級` as "2級" | "1級"} />
-          <span className="text-amber-400 text-sm font-semibold">
+          <span className="text-muted text-sm font-semibold">
             {categoryInfo.name} 第{lesson.order}講
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-400">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-line text-xs font-bold text-ink">
             重要度 {"★".repeat(importance)}{"☆".repeat(3 - importance)}
           </span>
-          <span className="text-xs text-gray-500">
+          <span className="text-xs text-muted">
             目安 約{estMin}分
           </span>
         </div>
-        <h1 className="text-3xl sm:text-4xl font-extrabold text-gray-100 mb-3 tracking-tight">
+        <h1 className="text-3xl sm:text-4xl font-extrabold text-ink mb-3">
           {lesson.title}
         </h1>
-        <p className="text-gray-400 leading-relaxed">{lesson.description}</p>
+        <p className="text-muted leading-relaxed">{lesson.description}</p>
         {getLessonSyllabusHint(lesson.id) && (
-          <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-full px-3 py-1">
-            <span className="text-amber-500/70">出題範囲</span>
-            <span className="text-gray-300">{getLessonSyllabusHint(lesson.id)}</span>
-            <Link href="/syllabus" className="ml-1 text-amber-400/80 hover:text-amber-300 underline print:hidden">詳細</Link>
+          <p className="mt-3 inline-flex items-center gap-1.5 text-xs rounded-full border border-info/40 bg-info/10 px-3 py-1">
+            <span className="text-info">出題範囲</span>
+            <span className="text-ink">{getLessonSyllabusHint(lesson.id)}</span>
+            <Link href="/syllabus" className="ml-1 text-info underline print:hidden">詳細</Link>
           </p>
         )}
       </div>
 
       <LessonStudyShell
+        key={lesson.id}
         lessonId={lesson.id}
         title={lesson.title}
         grade={grade}
@@ -89,25 +92,25 @@ export default async function LessonPage({ params }: PageProps) {
 
       {lesson.quiz && lesson.quiz.length > 0 && (
         <section className="mt-12 print:hidden">
-          <h2 className="text-xl font-bold text-gray-100 mb-3">章末 理解度チェック</h2>
-          <Quiz questions={lesson.quiz} color="amber" />
+          <h2 className="text-xl font-bold text-ink mb-3">章末 理解度チェック</h2>
+          <LessonQuiz key={lesson.id} storageId={storageId} lessonId={lesson.id} questions={lesson.quiz} />
         </section>
       )}
 
-      <div className="mt-8 p-4 rounded-xl bg-gray-900 border border-gray-800 flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <p className="text-xs text-gray-400">
+      <div className="mt-8 p-4 rounded-xl bg-panel border border-line flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <p className="text-xs text-muted">
           この分野を問題バンクでさらに演習しよう
         </p>
         <div className="flex gap-2">
           <Link
             href={`/quiz?grade=${grade}&category=${category}`}
-            className="px-3.5 py-2 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold hover:bg-amber-500/30 transition-colors"
+            className="px-3.5 py-2 rounded-lg bg-primary text-on-primary text-sm font-bold hover:bg-primary-hover"
           >
             この科目のクイズに挑戦 →
           </Link>
           <Link
             href="/exam"
-            className="px-3.5 py-2 rounded-lg bg-gray-800 border border-gray-700 text-gray-300 text-xs font-semibold hover:bg-gray-700 transition-colors"
+            className="px-3.5 py-2 rounded-lg border border-line text-ink text-sm font-semibold hover:bg-raised"
           >
             本番模試へ
           </Link>
@@ -120,6 +123,7 @@ export default async function LessonPage({ params }: PageProps) {
 
       <div className="print:hidden">
         <LessonNav lessons={allLessons} currentId={lesson.id} basePath={basePath} />
+      </div>
       </div>
     </div>
   );

@@ -1,15 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ExamRunner } from "@/components/exam-runner";
-import { getWrongQuestionIds, getAnswerStat, type AnswerStat } from "@/lib/progress";
-import { getQuestionsByIds, shuffle } from "@/lib/question-bank";
+import { ResumeSessionCard } from "@/components/home-resume-banner";
+import { useStartGuard } from "@/components/use-start-guard";
+import { useResumeParam } from "@/components/use-resume-param";
+import { CategoryIcon, TagIcon } from "@/components/icons";
+import type { ExamSession } from "@/lib/exam-session";
+import { getDueQuestions } from "@/lib/exam-runtime";
+import { chipClass } from "@/lib/ui";
+import { useOnTargetGradeChange } from "@/lib/client-state";
+import {
+  getAnswerStat,
+  getDailyReviewLimit,
+  getTargetGrade,
+  getWrongQuestionIds,
+  type AnswerStat,
+} from "@/lib/progress";
+import { getQuestionsByIds, shuffle, shuffleQuestionOptions } from "@/lib/question-bank";
 import type { BankQuestion } from "@/lib/exam-types";
 import { CATEGORIES, type CategoryId, type Grade } from "@/lib/lessons-data";
 
 const CAT_NAME: Record<string, string> = Object.fromEntries(
-  CATEGORIES.map((c) => [c.id, `${c.icon} ${c.name}`])
+  CATEGORIES.map((c) => [c.id, c.name])
 );
 
 const MAX_PER_RUN = 20;
@@ -29,40 +44,29 @@ function applyFilter(list: BankQuestion[], grade: GradeFilter, category: Categor
   );
 }
 
-const chipClass = (active: boolean) =>
-  `px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
-    active
-      ? "bg-amber-500/20 border-amber-500 text-amber-300"
-      : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-  }`;
-
 function ReviewCard({ q, stat }: { q: BankQuestion; stat: AnswerStat | null }) {
   const [open, setOpen] = useState(false);
   const panelId = `review-answer-${q.id}`;
   return (
-    <div className="rounded-xl border border-gray-800 bg-gray-900/60 p-4">
-      <div className="flex flex-wrap items-center gap-2 mb-2 text-[11px]">
-        <span
-          className={`px-2 py-0.5 rounded font-bold ${
-            q.grade === "2" ? "bg-green-500/15 text-green-300" : "bg-red-500/15 text-red-300"
-          }`}
-        >
+    <div className="rounded-xl border border-line bg-panel p-4">
+      <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
+        <span className="px-2 py-0.5 rounded border border-line font-bold text-ink">
           {q.grade}級
         </span>
-        <span className="px-2 py-0.5 rounded bg-gray-800 text-gray-300">{CAT_NAME[q.category]}</span>
+        <span className="px-2 py-0.5 rounded bg-raised text-ink">{CAT_NAME[q.category]}</span>
         {stat && (
-          <span className="text-gray-400">
+          <span className="text-muted tabular-nums">
             正 {stat.correct} / 誤 {stat.wrong}
           </span>
         )}
       </div>
-      <p className="text-sm text-gray-100 leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
+      <p className="text-base text-ink leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={panelId}
-        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 border border-gray-700 text-gray-300 hover:bg-gray-700"
+        className="min-h-11 px-3 rounded-lg text-sm font-semibold border border-line text-ink hover:bg-raised"
       >
         {open ? "解答・解説を閉じる ▲" : "解答・解説を見る ▼"}
       </button>
@@ -73,16 +77,16 @@ function ReviewCard({ q, stat }: { q: BankQuestion; stat: AnswerStat | null }) {
               {q.options.map((opt, oi) => (
                 <p
                   key={oi}
-                  className={`text-xs ${oi === q.answer ? "text-green-300 font-semibold" : "text-gray-400"}`}
+                  className={`text-sm ${oi === q.answer ? "text-success font-semibold" : "text-muted"}`}
                 >
                   <span className="font-mono mr-1.5">{String.fromCharCode(65 + oi)}.</span>
                   {opt}
-                  {oi === q.answer && <span className="ml-2 text-green-500">✓ 正解</span>}
+                  {oi === q.answer && <span className="ml-2">✓ 正解</span>}
                 </p>
               ))}
             </div>
-            <p className="text-xs text-gray-400 leading-relaxed bg-gray-950/60 rounded-lg p-2.5 border border-gray-800">
-              <span className="font-semibold text-gray-300">解説：</span>
+            <p className="text-sm text-ink leading-relaxed rounded-lg p-3 border border-info/40 bg-info/10">
+              <span className="font-semibold text-info">解説：</span>
               {q.explanation}
             </p>
           </div>
@@ -92,12 +96,23 @@ function ReviewCard({ q, stat }: { q: BankQuestion; stat: AnswerStat | null }) {
   );
 }
 
-export default function ReviewPage() {
+interface Run {
+  questions: BankQuestion[];
+  title: string;
+  restart: () => void;
+  initialSession?: ExamSession;
+}
+
+function ReviewPageInner() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
   const [ready, setReady] = useState(false);
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
-  const [run, setRun] = useState<BankQuestion[] | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const { guard, dialog } = useStartGuard();
+  useOnTargetGradeChange((g) => setGradeFilter(g ?? "all"));
   // 同じ並びになっても「もう一度」で ExamRunner を作り直すための通し番号
   const runSeq = useRef(0);
 
@@ -109,25 +124,77 @@ export default function ReviewPage() {
 
   useEffect(() => {
     load();
+    setGradeFilter(getTargetGrade() ?? "all");
     setReady(true);
   }, []);
 
-  const filtered = applyFilter(questions, gradeFilter, categoryFilter);
-
-  const startRun = (source: BankQuestion[]) => {
+  const begin = (next: Run) => {
     runSeq.current += 1;
-    setRun(source.length > 0 ? shuffle(source).slice(0, MAX_PER_RUN) : null);
+    setRun(next);
     window.scrollTo(0, 0);
   };
 
-  if (run && run.length > 0) {
+  /** 期限が来た項目を優先順のまま出題する（今日の点検） */
+  const runDue = (grade: GradeFilter, category: CategoryFilter, limit: number) => {
+    const due = getDueQuestions(
+      grade === "all" ? undefined : grade,
+      category === "all" ? undefined : category
+    ).slice(0, limit);
+    if (due.length === 0) {
+      setRun(null);
+      return;
+    }
+    begin({
+      questions: due.map(shuffleQuestionOptions),
+      title: `今日の点検（${due.length}問）`,
+      restart: () => runDue(grade, category, limit),
+    });
+  };
+
+  /** 誤答リスト全体からのランダムな復習テスト */
+  const runWrong = (grade: GradeFilter, category: CategoryFilter) => {
+    const source = applyFilter(load(), grade, category);
+    if (source.length === 0) {
+      setRun(null);
+      return;
+    }
+    const picked = shuffle(source).slice(0, MAX_PER_RUN);
+    begin({
+      questions: picked,
+      title: `復習テスト（${picked.length}問）`,
+      restart: () => runWrong(grade, category),
+    });
+  };
+
+  useResumeParam("review", (session, restored) => {
+    begin({
+      questions: restored,
+      title: session.title,
+      restart: () => runDue(session.grade, "all", restored.length),
+      initialSession: session,
+    });
+  });
+
+  // ホームの「今日の点検」ボタンから直接開始する
+  useEffect(() => {
+    const start = searchParams.get("start");
+    if (start !== "5" && start !== "daily") return;
+    const limit = start === "5" ? 5 : getDailyReviewLimit();
+    guard(() => runDue(getTargetGrade() ?? "all", "all", limit));
+    window.history.replaceState(null, "", pathname);
+    // guard / runDue は毎回作り直されるので依存に含めない
+  }, [searchParams, pathname]);
+
+  if (run) {
     return (
       <ExamRunner
         key={runSeq.current}
-        questions={run}
-        grade={run[0].grade}
+        sessionMode="review"
+        initialSession={run.initialSession}
+        questions={run.questions}
+        grade={run.questions[0].grade}
         timeLimitSec={null}
-        title={`復習テスト（${run.length}問）`}
+        title={run.title}
         examId="review"
         recordResult={false}
         showSubjectBreakdown={false}
@@ -136,14 +203,21 @@ export default function ReviewPage() {
           setRun(null);
           window.scrollTo(0, 0);
         }}
-        onRestart={() => startRun(applyFilter(load(), gradeFilter, categoryFilter))}
+        onRestart={run.restart}
       />
     );
   }
 
   if (!ready) {
-    return <div className="max-w-2xl mx-auto px-4 py-10 text-gray-500">読み込み中…</div>;
+    return <div className="max-w-3xl mx-auto px-4 py-10 text-muted">読み込み中…</div>;
   }
+
+  const filtered = applyFilter(questions, gradeFilter, categoryFilter);
+  const dueCount = getDueQuestions(
+    gradeFilter === "all" ? undefined : gradeFilter,
+    categoryFilter === "all" ? undefined : categoryFilter
+  ).length;
+  const dailyLimit = getDailyReviewLimit();
 
   const byCat: Record<string, BankQuestion[]> = {};
   for (const q of filtered) {
@@ -152,85 +226,121 @@ export default function ReviewPage() {
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
-      <h1 className="text-3xl font-extrabold text-amber-400 mb-2">復習リスト（間違えた問題）</h1>
-      <p className="text-gray-400 text-sm mb-8">
-        模試・クイズ・ドリルで間違えた問題が自動でたまります。正解を重ねるとリストから外れます。
+      {dialog}
+      <h1 className="text-2xl sm:text-3xl font-extrabold text-ink mb-2">今日の点検・復習</h1>
+      <p className="text-muted text-sm mb-6">
+        間違えた問題・迷った問題には自動で「エフ（荷札）」が付きます。期限が来たものから解き直して外していきましょう。
       </p>
 
+      <ResumeSessionCard className="mb-6" />
+
+      <div className="space-y-2.5 mb-5">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="級で絞り込む">
+          <span className="text-xs text-muted w-10">級</span>
+          {GRADE_FILTERS.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setGradeFilter(g.id)}
+              aria-pressed={gradeFilter === g.id}
+              className={chipClass(gradeFilter === g.id)}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="科目で絞り込む">
+          <span className="text-xs text-muted w-10">科目</span>
+          {[{ id: "all" as const, name: "すべて" }, ...CATEGORIES].map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setCategoryFilter(c.id)}
+              aria-pressed={categoryFilter === c.id}
+              className={chipClass(categoryFilter === c.id)}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <section className="rounded-2xl border border-line bg-panel p-5 mb-8">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-ink mb-1">
+          <TagIcon className="w-4 h-4 text-primary" />今日の点検（エフ取り）
+        </h2>
+        {dueCount === 0 ? (
+          <p className="text-sm text-muted">いま期限が来ている項目はありません。</p>
+        ) : (
+          <>
+            <p className="text-sm text-muted mb-3">
+              期限が来た項目 <span className="text-2xl font-extrabold text-ink tabular-nums">{dueCount}</span> 件
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => guard(() => runDue(gradeFilter, categoryFilter, dailyLimit))}
+                className="min-h-12 flex-1 min-w-[14rem] px-5 rounded-xl bg-primary hover:bg-primary-hover text-on-primary font-bold text-sm tabular-nums"
+              >
+                エフ取り点検を始める（最大{dailyLimit}問）
+              </button>
+              <button
+                type="button"
+                onClick={() => guard(() => runDue(gradeFilter, categoryFilter, 5))}
+                className="min-h-12 px-5 rounded-xl border border-line text-ink hover:bg-raised font-semibold text-sm"
+              >
+                3分だけ（5問）
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 className="text-base font-bold text-ink">間違えた問題の一覧</h2>
+          <p className="text-xs text-muted tabular-nums">
+            {filtered.length} 問{filtered.length !== questions.length && `（全 ${questions.length} 問中）`}・正解を重ねると外れます
+          </p>
+        </div>
+        {filtered.length > 0 && (
+          <button
+            type="button"
+            onClick={() => guard(() => runWrong(gradeFilter, categoryFilter))}
+            className="min-h-11 px-4 rounded-xl border border-line text-ink hover:bg-raised font-semibold text-sm"
+          >
+            一覧から復習テスト（最大{MAX_PER_RUN}問） →
+          </button>
+        )}
+      </div>
+
       {questions.length === 0 ? (
-        <div className="rounded-2xl border border-gray-800 bg-gray-900 p-8 text-center">
-          <p className="text-gray-300 mb-1">復習が必要な問題はありません 👍</p>
-          <p className="text-gray-500 text-sm mb-5">
-            まずは模試やクイズに挑戦しましょう。間違えるとここに記録されます。
+        <div className="rounded-2xl border border-line bg-panel p-8 text-center">
+          <p className="text-ink mb-1">間違えた問題はありません。</p>
+          <p className="text-muted text-sm mb-5">
+            模試やクイズで間違えるとここに記録されます。
           </p>
           <div className="flex flex-wrap gap-3 justify-center">
-            <Link href="/exam" className="px-4 py-2.5 rounded-xl bg-amber-500 text-gray-950 font-bold text-sm hover:bg-amber-400">
+            <Link href="/exam" className="inline-flex min-h-11 items-center px-4 rounded-xl bg-primary text-on-primary font-bold text-sm">
               本番モードを受ける
             </Link>
-            <Link href="/quiz" className="px-4 py-2.5 rounded-xl bg-gray-800 text-gray-200 font-semibold text-sm hover:bg-gray-700">
+            <Link href="/quiz" className="inline-flex min-h-11 items-center px-4 rounded-xl border border-line text-ink font-semibold text-sm">
               ランダムクイズ
             </Link>
           </div>
         </div>
       ) : (
         <>
-          <div className="space-y-2.5 mb-5">
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="級で絞り込む">
-              <span className="text-xs text-gray-400 w-10">級</span>
-              {GRADE_FILTERS.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setGradeFilter(g.id)}
-                  aria-pressed={gradeFilter === g.id}
-                  className={chipClass(gradeFilter === g.id)}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="科目で絞り込む">
-              <span className="text-xs text-gray-400 w-10">科目</span>
-              {[{ id: "all" as const, name: "すべて" }, ...CATEGORIES].map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setCategoryFilter(c.id)}
-                  aria-pressed={categoryFilter === c.id}
-                  className={chipClass(categoryFilter === c.id)}
-                >
-                  {c.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 mb-8 flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <p className="text-2xl font-extrabold text-gray-100">{filtered.length} 問</p>
-              <p className="text-xs text-gray-400">
-                復習待ち{filtered.length !== questions.length && `（全 ${questions.length} 問中）`}・最大 {MAX_PER_RUN} 問ずつ出題
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => startRun(filtered)}
-              disabled={filtered.length === 0}
-              className="px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed text-gray-950 font-bold text-sm"
-            >
-              復習テストを始める →
-            </button>
-          </div>
-
           {filtered.length === 0 && (
-            <p className="text-sm text-gray-400 py-6 text-center">この条件に当てはまる復習問題はありません。</p>
+            <p className="text-sm text-muted py-6 text-center">この条件に当てはまる問題はありません。</p>
           )}
 
           {CATEGORIES.filter((c) => byCat[c.id]?.length).map((c) => (
             <section key={c.id} className="mb-8">
-              <h2 className="text-sm font-bold text-gray-300 mb-3">
-                {CAT_NAME[c.id]} <span className="text-gray-600 font-normal">（{byCat[c.id].length}）</span>
-              </h2>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-ink mb-3">
+                <CategoryIcon id={c.id} className="w-4 h-4" />
+                {CAT_NAME[c.id]} <span className="text-muted font-normal tabular-nums">（{byCat[c.id].length}）</span>
+              </h3>
               <div className="space-y-3">
                 {byCat[c.id].map((q) => (
                   <ReviewCard key={q.id} q={q} stat={getAnswerStat(q.id)} />
@@ -241,5 +351,13 @@ export default function ReviewPage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function ReviewPage() {
+  return (
+    <Suspense fallback={<div className="max-w-3xl mx-auto px-4 py-10 text-muted">読み込み中…</div>}>
+      <ReviewPageInner />
+    </Suspense>
   );
 }

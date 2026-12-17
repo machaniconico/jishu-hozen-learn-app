@@ -2,83 +2,88 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  getBookmarks,
-  getDaysUntilExam,
-  getLastLesson,
-  getStreak,
-  getWrongQuestionIds,
-  type LastLessonRecord,
-} from "@/lib/progress";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ClockIcon } from "@/components/icons";
+import { clearExamSessionIfAttempt, type ExamSession } from "@/lib/exam-session";
+import { loadResumableSession, restoreQuestions, resumeHref } from "@/lib/exam-runtime";
+import { notifyProgressChange, subscribeProgress } from "@/lib/client-state";
 
-export function HomeResumeBanner() {
-  const [lastLesson, setLastLesson] = useState<LastLessonRecord | null>(null);
-  const [wrongCount, setWrongCount] = useState(0);
-  const [bookmarkCount, setBookmarkCount] = useState(0);
-  const [streak, setStreak] = useState(0);
-  const [daysLeft, setDaysLeft] = useState<number | null>(null);
-  const [ready, setReady] = useState(false);
+function formatRemaining(sec: number): string {
+  return `${Math.floor(sec / 60)}分${String(sec % 60).padStart(2, "0")}秒`;
+}
+
+/** 中断中の模試・演習の再開カード。中断データが無ければ何も描かない */
+export function ResumeSessionCard({ className = "" }: { className?: string }) {
+  const [session, setSession] = useState<ExamSession | null>(null);
+  /** 破棄の確認中の対象。表示中に session が入れ替わっても変えない */
+  const [discarding, setDiscarding] = useState<ExamSession | null>(null);
 
   useEffect(() => {
-    setLastLesson(getLastLesson());
-    setWrongCount(getWrongQuestionIds().length);
-    setBookmarkCount(getBookmarks().length);
-    setStreak(getStreak());
-    setDaysLeft(getDaysUntilExam());
-    setReady(true);
+    const refresh = () => setSession(loadResumableSession());
+    refresh();
+    return subscribeProgress(refresh);
   }, []);
 
-  if (!ready) return null;
-  if (!lastLesson && wrongCount === 0 && bookmarkCount === 0 && streak === 0) return null;
+  if (!session) return null;
+
+  const total = session.questionIds.length;
+  const answered = session.answers.filter((a) => a !== null).length;
+  const restorable = restoreQuestions(session) !== null;
+  const remaining =
+    session.timeLimitSec === null ? null : Math.max(0, session.timeLimitSec - session.elapsedSec);
 
   return (
-    <section className="px-4 sm:px-6 lg:px-8 -mt-4 mb-6">
-      <div className="max-w-5xl mx-auto rounded-2xl border border-amber-500/35 bg-gray-900 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-extrabold text-amber-400">🔖 学習しおり</span>
-            {streak > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px] font-bold">
-                🔥 {streak}日連続学習中
-              </span>
-            )}
-            {daysLeft !== null && daysLeft >= 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 text-[11px] font-bold">
-                試験まであと {daysLeft} 日
-              </span>
-            )}
-          </div>
-          {lastLesson && (
-            <p className="text-sm text-gray-200 truncate">
-              前回の続き：<strong className="text-gray-100">{lastLesson.grade}級「{lastLesson.title}」</strong>
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {lastLesson && (
-            <Link
-              href={`/learn/${lastLesson.grade}/${lastLesson.category}/${lastLesson.lessonId}`}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs transition-colors"
-            >
-              続きから読む →
-            </Link>
-          )}
-          {wrongCount > 0 && (
-            <Link
-              href="/review"
-              className="px-3.5 py-2 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 font-bold text-xs transition-colors"
-            >
-              復習待ち {wrongCount}問
-            </Link>
-          )}
+    <section aria-label="中断中の演習" className={`rounded-2xl border border-primary bg-panel p-5 ${className}`}>
+      <p className="flex items-center gap-2 text-xs font-bold text-primary mb-1">
+        <ClockIcon className="w-4 h-4" />中断中
+      </p>
+      <h2 className="text-base font-bold text-ink">{session.title}</h2>
+      <p className="text-sm text-muted mt-1 tabular-nums">
+        回答 {answered} / {total} 問 ·{" "}
+        {remaining === null ? "時間制限なし" : `残り ${formatRemaining(remaining)}`}
+      </p>
+      {!restorable && (
+        <p className="text-sm text-caution mt-2">
+          問題データが更新されたため、この中断データは復元できません。
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2 mt-3">
+        {restorable && (
           <Link
-            href="/dashboard"
-            className="px-3.5 py-2 rounded-xl bg-gray-800 border border-gray-700 text-gray-300 hover:bg-gray-700 font-semibold text-xs transition-colors"
+            href={resumeHref(session.mode)}
+            className="inline-flex min-h-11 items-center px-5 rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-bold"
           >
-            進捗ボード
+            続きから再開
           </Link>
-        </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setDiscarding(session)}
+          className="min-h-11 px-4 rounded-xl border border-line text-sm font-semibold text-muted hover:text-ink"
+        >
+          破棄
+        </button>
       </div>
+      {discarding && (
+        <ConfirmDialog
+          title="中断データを破棄しますか？"
+          message={`「${discarding.title}」の解答は元に戻せません。`}
+          onClose={() => setDiscarding(null)}
+          actions={[
+            {
+              label: "破棄する",
+              variant: "danger",
+              onClick: () => {
+                // 別の演習に置き換わっていたら消さない。どちらの場合も最新を読み直す
+                clearExamSessionIfAttempt(discarding.attemptId);
+                setDiscarding(null);
+                notifyProgressChange();
+              },
+            },
+            { label: "キャンセル", onClick: () => setDiscarding(null) },
+          ]}
+        />
+      )}
     </section>
   );
 }

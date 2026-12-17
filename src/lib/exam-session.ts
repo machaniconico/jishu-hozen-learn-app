@@ -16,6 +16,8 @@ export interface ExamSession {
   answers: (number | null)[];
   flags: boolean[];
   currentIndex: number;
+  /** 即時解説モードで、復習スケジュールへの記録が成功した設問 index */
+  recordedIndices?: number[];
   timeLimitSec: number | null;
   elapsedSec: number;
   interruptedCount: number;
@@ -51,6 +53,8 @@ function validSession(value: unknown): value is ExamSession {
     && (s.examId === undefined || typeof s.examId === "string")
     && typeof s.instantFeedback === "boolean"
     && nonnegative(s.currentIndex) && s.currentIndex < questionIds.length
+    && (s.recordedIndices === undefined || (Array.isArray(s.recordedIndices)
+      && s.recordedIndices.every((n) => nonnegative(n) && n < questionIds.length)))
     && (s.timeLimitSec === null || nonnegative(s.timeLimitSec))
     && nonnegative(s.elapsedSec) && nonnegative(s.interruptedCount) && nonnegative(s.interruptedSec)
     && typeof s.startedAt === "string" && Number.isFinite(Date.parse(s.startedAt))
@@ -108,6 +112,18 @@ export function clearExamSession(): SaveResult {
   } catch {
     return { ok: false, reason: "write-failed" };
   }
+}
+
+/**
+ * 保存中の中断データが attemptId の演習である時だけ消す。
+ * 別の演習（別タブで保存されたもの）に置き換わっていたら、残して false を返す。
+ */
+export function clearExamSessionIfAttempt(attemptId: string): boolean {
+  const current = loadExamSession();
+  if (!current) return true;
+  if (current.attemptId !== attemptId) return false;
+  clearExamSession();
+  return true;
 }
 
 export function createAttemptId(): string {
