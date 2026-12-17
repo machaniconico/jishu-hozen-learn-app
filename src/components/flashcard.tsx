@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { isNativeActivationTarget, useStudyShortcuts } from "@/components/use-study-shortcuts";
 
 export interface FlashcardItem {
   /** 進捗（カード別習熟）のキー。一度付けたら変えない */
@@ -35,6 +36,8 @@ export function FlashcardDeck({ cards, onFinish, onRate }: FlashcardDeckProps) {
   // 「復習が必要だったカードだけ」の周回は一部のカードだけなので、デッキ全体の成績として保存しない
   const [partialRound, setPartialRound] = useState(false);
 
+  const flipRef = useRef<HTMLButtonElement>(null);
+
   const card = shuffled[idx];
 
   const next = (knewThis: boolean) => {
@@ -50,6 +53,8 @@ export function FlashcardDeck({ cards, onFinish, onRate }: FlashcardDeckProps) {
     } else {
       setIdx((i) => i + 1);
       setFlipped(false);
+      // 押したボタンにフォーカスが残ると、次の Enter / Space で次のカードを見ずに評価してしまう
+      flipRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -72,6 +77,24 @@ export function FlashcardDeck({ cards, onFinish, onRate }: FlashcardDeckProps) {
     setPartialRound(mode === "missed");
     setShuffled(list);
   };
+
+  useStudyShortcuts(
+    (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        // ボタン・リンク上ではブラウザ標準の押下に任せる（こちらでも処理すると二重発火する）
+        if (isNativeActivationTarget(e)) return;
+        e.preventDefault(); // Space によるスクロールも止める
+        if (!e.repeat) setFlipped((f) => !f);
+        return;
+      }
+      const knewThis =
+        e.key === "2" || e.key === "ArrowRight" ? true : e.key === "1" || e.key === "ArrowLeft" ? false : null;
+      if (knewThis === null) return;
+      e.preventDefault();
+      if (!e.repeat) next(knewThis);
+    },
+    !finished && cards.length > 0
+  );
 
   if (cards.length === 0) {
     return <p className="text-muted text-sm">フラッシュカードがありません。</p>;
@@ -133,6 +156,7 @@ export function FlashcardDeck({ cards, onFinish, onRate }: FlashcardDeckProps) {
       </div>
 
       <button
+        ref={flipRef}
         type="button"
         onClick={() => setFlipped((f) => !f)}
         aria-pressed={flipped}
@@ -174,6 +198,10 @@ export function FlashcardDeck({ cards, onFinish, onRate }: FlashcardDeckProps) {
           ○ わかった
         </button>
       </div>
+
+      <p className="hidden sm:flex justify-center text-xs text-muted">
+        Space: めくる / 1・←: 復習が必要 / 2・→: わかった
+      </p>
     </div>
   );
 }

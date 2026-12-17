@@ -205,6 +205,17 @@ export function Navigation() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // デスクトップ幅（md 以上）になったらモバイルメニューを閉じる。
+  // md:hidden で見えなくなっても開いたままだと、ショートカット抑止の印が残ってしまうため
+  useEffect(() => {
+    const mql = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileOpen(false);
+    };
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
   // 画面遷移したらメニューを閉じる（effect を使わず描画中に調整する）
   const [menuPath, setMenuPath] = useState(pathname);
   if (menuPath !== pathname) {
@@ -277,6 +288,7 @@ export function Navigation() {
       <div
         id="mobile-menu"
         hidden={!mobileOpen}
+        data-shortcut-blocker={mobileOpen ? "true" : undefined}
         className="md:hidden fixed inset-x-0 top-[var(--header-h)] bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 overflow-y-auto bg-panel px-3 py-3 space-y-4"
       >
         {menuGroups.map((group) => (

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useEffectEvent, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { CATEGORIES, type Grade, type CategoryId } from "@/lib/lessons-data";
 import {
   PRACTICAL_CASES,
@@ -18,6 +19,7 @@ import {
   type SaveFailureReason,
 } from "@/lib/progress";
 import { chipClass } from "@/lib/ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 const CAT_NAME: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c.id, `${c.icon} ${c.name}`]));
 const ABILITY_NAME: Record<string, string> = Object.fromEntries(ABILITIES.map((a) => [a.id, a.label]));
@@ -82,7 +84,10 @@ function AbilitySummary({ attempts }: { attempts: Record<string, PracticalAttemp
   );
 }
 
-export default function PracticalPage() {
+function PracticalContent() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const caseParam = searchParams.get("case");
   const [grade, setGrade] = useState<Grade | "all">("all");
   const [category, setCategory] = useState<CategoryId | "all">("all");
   const [active, setActive] = useState<PracticalCase | null>(null);
@@ -97,6 +102,8 @@ export default function PracticalPage() {
   const [saveError, setSaveError] = useState("");
   /** 模範解答を開いたときの学習日の記録に失敗した理由 */
   const [studyDayError, setStudyDayError] = useState("");
+  /** 未保存の解答・自己採点があるときに URL から別事例を開こうとした場合の、確認待ちの事例 */
+  const [pendingCase, setPendingCase] = useState<PracticalCase | null>(null);
 
   // localStorage は描画後に読む（静的書き出しの HTML と初回描画を一致させる）
   useEffect(() => {
@@ -123,6 +130,32 @@ export default function PracticalPage() {
     setStudyDayError("");
     window.scrollTo(0, 0);
   };
+
+  // `?case=<id>` で開いたら、その事例を級フィルタごと合わせて開く（検索モーダルからの直リンク）
+  const openFromUrl = useEffectEvent((id: string) => {
+    const target = PRACTICAL_CASES.find((c) => c.id === id);
+    if (target && active?.id === target.id) {
+      // すでに開いている事例なら、入力中の解答・採点状態をそのまま維持する
+    } else if (target && active && !saved && (answer.trim().length > 0 || checked.some(Boolean))) {
+      // 未保存の解答・自己採点がある状態で別事例へ切り替えるときは、確認してから開く
+      setPendingCase(target);
+    } else if (target) {
+      setGrade(target.grade);
+      setCategory("all");
+      open(target);
+    }
+    // 一覧へ戻ったあとに同じリンクをもう一度開けるよう、パラメータを外す。
+    // 直接読み込み直後の router.replace は反映されないため history API を使う（useSearchParams と同期する）
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete("case");
+    const qs = rest.toString();
+    window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
+  });
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL（外部状態）の変化に合わせて事例を開く。静的書き出しの HTML と一致させるためマウント後に行う
+    if (caseParam) openFromUrl(caseParam);
+  }, [caseParam]);
 
   const openRandom = () => {
     if (list.length === 0) return;
@@ -155,6 +188,27 @@ export default function PracticalPage() {
     setAttempts(getAllPracticalAttempts());
   };
 
+  const confirmDialog = pendingCase && (
+    <ConfirmDialog
+      title="入力中の解答・自己採点を破棄しますか？"
+      message={`未保存の解答・自己採点があります。「${pendingCase.title}」を開くと、今の解答と自己採点は消えます。`}
+      onClose={() => setPendingCase(null)}
+      actions={[
+        {
+          label: "破棄して開く",
+          variant: "danger",
+          onClick: () => {
+            setGrade(pendingCase.grade);
+            setCategory("all");
+            open(pendingCase);
+            setPendingCase(null);
+          },
+        },
+        { label: "今の解答に戻る", variant: "neutral", onClick: () => setPendingCase(null) },
+      ]}
+    />
+  );
+
   if (active) {
     const score = checked.filter(Boolean).length;
     const pct = active.rubric.length ? Math.round((score / active.rubric.length) * 100) : 0;
@@ -162,6 +216,7 @@ export default function PracticalPage() {
     const comparable = previous !== null && previous.total === active.rubric.length;
     return (
       <div className="max-w-3xl mx-auto px-4 py-8">
+        {confirmDialog}
         <div className="flex items-center justify-between gap-3 mb-5 flex-wrap">
           <button type="button" onClick={() => setActive(null)} className="min-h-11 text-xs text-muted hover:text-ink underline">← 一覧に戻る</button>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -319,6 +374,7 @@ export default function PracticalPage() {
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
+      {confirmDialog}
       <h1 className="text-3xl font-extrabold text-ink mb-2">実技（記述）対策</h1>
       <p className="text-muted text-sm mb-1">
         現場の状況に対して「どう考え、どう対処するか」を記述で答える練習。模範解答と採点ポイントで自己採点できます。
@@ -388,5 +444,13 @@ export default function PracticalPage() {
         <Link href="/cheatsheet" className="text-primary underline">→ 直前チートシート</Link>
       </div>
     </div>
+  );
+}
+
+export default function PracticalPage() {
+  return (
+    <Suspense fallback={<div className="max-w-3xl mx-auto px-4 py-10 text-muted">読み込み中…</div>}>
+      <PracticalContent />
+    </Suspense>
   );
 }

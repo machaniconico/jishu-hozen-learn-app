@@ -954,6 +954,11 @@ export function getLessonNote(lessonId: string): string {
   return getProgress().lessonNotes?.[lessonId] ?? "";
 }
 
+/** 全講義の学習メモ（lessonId → 本文）。横断検索用 */
+export function getAllLessonNotes(): Record<string, string> {
+  return getProgress().lessonNotes ?? {};
+}
+
 export function saveLessonNote(lessonId: string, note: string): SaveResult {
   return updateProgress((progress) => {
     if (!progress.lessonNotes) progress.lessonNotes = {};

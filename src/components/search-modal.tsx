@@ -4,9 +4,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ALL_LESSONS, CATEGORIES } from "@/lib/lessons-data";
 import { FLASHCARDS } from "@/lib/flashcard-data";
-import { getBookmarks } from "@/lib/progress";
+import { PRACTICAL_CASES } from "@/lib/practical-data";
+import { getAllLessonNotes, getBookmarks } from "@/lib/progress";
 
 const CAT_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
+const LESSON_BY_ID = new Map(ALL_LESSONS.map((l) => [l.id, l]));
+const MAX_PRACTICAL = 6;
+const MAX_NOTES = 6;
+const SNIPPET_BEFORE = 24;
+const SNIPPET_LENGTH = 90;
+
+/** メモ本文の改行・連続空白をそろえ、一致箇所の前後を切り出す */
+function noteSnippet(note: string, q: string): string {
+  const flat = note.replace(/\s+/g, " ").trim();
+  const at = Math.max(0, flat.toLowerCase().indexOf(q));
+  const start = Math.max(0, at - SNIPPET_BEFORE);
+  const end = start + SNIPPET_LENGTH;
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+}
 
 export function SearchModal({
   open,
@@ -17,6 +32,8 @@ export function SearchModal({
 }) {
   const [query, setQuery] = useState("");
   const bookmarks = useMemo(() => (open ? getBookmarks() : []), [open]);
+  // 開くたびに読み直す（直前に書いたメモも検索に出す）
+  const lessonNotes = useMemo(() => (open ? getAllLessonNotes() : {}), [open]);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -74,6 +91,31 @@ export function SearchModal({
     ).slice(0, 8);
   }, [q]);
 
+  const matchedPractical = useMemo(() => {
+    if (!q) return [];
+    return PRACTICAL_CASES.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.scenario.toLowerCase().includes(q) ||
+        c.prompt.toLowerCase().includes(q) ||
+        c.modelAnswer.toLowerCase().includes(q) ||
+        c.rubric.some((r) => r.point.toLowerCase().includes(q) || r.detail.toLowerCase().includes(q))
+    ).slice(0, MAX_PRACTICAL);
+  }, [q]);
+
+  const matchedNotes = useMemo(() => {
+    if (!q) return [];
+    const hits: { lesson: (typeof ALL_LESSONS)[number]; snippet: string }[] = [];
+    for (const [lessonId, note] of Object.entries(lessonNotes)) {
+      const lesson = LESSON_BY_ID.get(lessonId);
+      // 配信されなくなった講義のメモは検索結果に出さない
+      if (!lesson || typeof note !== "string" || !note.toLowerCase().includes(q)) continue;
+      hits.push({ lesson, snippet: noteSnippet(note, q) });
+      if (hits.length >= MAX_NOTES) break;
+    }
+    return hits;
+  }, [q, lessonNotes]);
+
   const bookmarkedLessons = useMemo(
     () => ALL_LESSONS.filter((l) => bookmarks.includes(l.id)),
     [bookmarks]
@@ -104,7 +146,7 @@ export function SearchModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="テキスト全62講・用語150語を横断検索（例: OEE、7ステップ、FRL、MTBF、第三角法）"
+            placeholder="テキスト・用語・実技・自分のメモを横断検索（例: OEE、7ステップ、FRL、MTBF）"
             aria-label="検索キーワード"
             className="flex-1 min-w-0 bg-transparent text-base text-ink placeholder:text-muted focus:outline-none"
           />
@@ -159,9 +201,12 @@ export function SearchModal({
                 </div>
               </div>
             </>
-          ) : matchedLessons.length === 0 && matchedTerms.length === 0 ? (
+          ) : matchedLessons.length === 0 &&
+            matchedTerms.length === 0 &&
+            matchedPractical.length === 0 &&
+            matchedNotes.length === 0 ? (
             <p className="text-sm text-muted text-center py-8">
-              「{query}」に一致するテキストや用語が見つかりませんでした。
+              「{query}」に一致するテキスト・用語・実技・メモが見つかりませんでした。
             </p>
           ) : (
             <>
@@ -196,12 +241,60 @@ export function SearchModal({
                     {matchedTerms.map((t, idx) => (
                       <Link
                         key={idx}
-                        href="/glossary"
+                        href={`/glossary?q=${encodeURIComponent(t.term)}`}
                         onClick={onClose}
                         className="block px-3 py-2 rounded-xl bg-surface border border-line hover:border-primary transition-colors"
                       >
                         <p className="text-xs font-bold text-info">{t.term}</p>
                         <p className="text-xs text-muted mt-0.5 line-clamp-2">{t.definition}</p>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {matchedPractical.length > 0 && (
+                <div>
+                  <p className="text-xs font-bold text-ink mb-2">実技（記述）（{matchedPractical.length}件）</p>
+                  <div className="space-y-1.5">
+                    {matchedPractical.map((c) => (
+                      <Link
+                        key={c.id}
+                        href={`/practical?case=${c.id}`}
+                        onClick={onClose}
+                        className="block px-3 py-2.5 rounded-xl bg-surface border border-line hover:border-primary transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-ink">{c.title}</span>
+                          <span className="text-xs text-muted shrink-0">
+                            {c.grade}級 · {CAT_MAP[c.category]?.name}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted mt-0.5 line-clamp-2">{c.scenario}</p>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {matchedNotes.length > 0 && (
+                <div>
+                  <p className="text-xs font-bold text-ink mb-2">自分の学習メモ（{matchedNotes.length}件）</p>
+                  <div className="space-y-1.5">
+                    {matchedNotes.map(({ lesson: l, snippet }) => (
+                      <Link
+                        key={l.id}
+                        href={`/learn/${l.grade}/${l.category}/${l.id}`}
+                        onClick={onClose}
+                        className="block px-3 py-2.5 rounded-xl bg-surface border border-line hover:border-primary transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-ink">{l.title}</span>
+                          <span className="text-xs text-muted shrink-0">
+                            {l.grade}級 · {CAT_MAP[l.category]?.name}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted mt-0.5 line-clamp-2">{snippet}</p>
                       </Link>
                     ))}
                   </div>

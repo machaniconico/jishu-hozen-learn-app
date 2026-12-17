@@ -1,15 +1,35 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { FLASHCARDS, type FlashcardEntry } from "@/lib/flashcard-data";
 import { CATEGORIES, type CategoryId, type Grade } from "@/lib/lessons-data";
 import { CategoryIcon } from "@/components/icons";
 import { chipClass } from "@/lib/ui";
 
-export default function GlossaryPage() {
-  const [query, setQuery] = useState("");
+function GlossaryContent() {
+  // 検索モーダルなどからの `?q=用語` を検索欄に反映する
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const urlQuery = searchParams.get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
   const [grade, setGrade] = useState<Grade | "all">("all");
   const [category, setCategory] = useState<CategoryId | "all">("all");
+
+  // `?q=` を反映したら、すぐ URL から q だけ外す。同じ用語をもう一度選んでも URL が必ず変化し、
+  // 手入力で書き換えた検索欄にも再び反映される。絞り込み中の級・科目で遷移先の用語が隠れないよう解除する。
+  // 直接読み込み直後の router.replace は反映されないため history API を使う（useSearchParams と同期する）
+  useEffect(() => {
+    if (!urlQuery) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL（外部状態）の q を検索欄へ取り込む
+    setQuery(urlQuery);
+    setGrade("all");
+    setCategory("all");
+    const next = new URLSearchParams(window.location.search);
+    next.delete("q");
+    const qs = next.toString();
+    window.history.replaceState(null, "", `${pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+  }, [urlQuery, pathname]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -112,5 +132,13 @@ export default function GlossaryPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function GlossaryPage() {
+  return (
+    <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-10 text-muted">読み込み中…</div>}>
+      <GlossaryContent />
+    </Suspense>
   );
 }

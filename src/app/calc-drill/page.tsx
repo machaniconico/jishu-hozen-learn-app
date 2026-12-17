@@ -12,6 +12,7 @@ import {
   type CalcTopicId,
 } from "@/lib/calc-generator";
 import { recordCalcAttempt } from "@/lib/progress";
+import { isNativeActivationTarget, useStudyShortcuts } from "@/components/use-study-shortcuts";
 import { chipClass } from "@/lib/ui";
 
 const COUNT_OPTIONS = [5, 10, 20] as const;
@@ -303,6 +304,45 @@ export default function CalcDrillPage() {
     setItems((prev) => prev && prev.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   };
 
+  const confirmSingle = (patch: Partial<DrillItem> = {}) => {
+    const item = items?.[index];
+    if (!item) return;
+    const answered = { ...item, ...patch };
+    if (item.done || !isAnswered(answered, format)) return;
+    patchItem(index, { ...patch, done: true });
+    if (!recordCalcAttempt(answered.problem.topic, isCorrect(answered, format)).ok) setSaveFailed(true);
+  };
+
+  const goNext = () => {
+    if (!items) return;
+    if (index + 1 < items.length) setIndex(index + 1);
+    else setFinished(true);
+    window.scrollTo(0, 0);
+  };
+
+  // 1問集中のキー操作。数値入力欄にフォーカスがある間は useStudyShortcuts が止めるので、数字入力や Enter 確定に干渉しない
+  useStudyShortcuts(
+    (e) => {
+      if (!current) return;
+      if (!currentDone) {
+        const choiceIndex = /^[1-4]$/.test(e.key) ? Number(e.key) - 1 : -1;
+        if (format !== "choice" || choiceIndex < 0 || choiceIndex >= current.problem.options.length) return;
+        e.preventDefault();
+        if (!e.repeat) confirmSingle({ choice: choiceIndex });
+        return;
+      }
+      if (e.key === "Enter") {
+        // ボタン上の Enter はブラウザ標準の click に任せる（こちらでも進むと 2 問飛ぶ）
+        if (isNativeActivationTarget(e)) return;
+      } else if (e.key !== "ArrowRight") {
+        return;
+      }
+      e.preventDefault();
+      if (!e.repeat) goNext();
+    },
+    current !== undefined
+  );
+
   // -------------------------------------------------------------------------
   // Config screen
   // -------------------------------------------------------------------------
@@ -401,20 +441,6 @@ export default function CalcDrillPage() {
     const next = open.find((j) => j > i) ?? open[0];
     if (next === undefined) handleScore();
     else document.getElementById(`calc-input-${next}`)?.focus();
-  };
-
-  const confirmSingle = (patch: Partial<DrillItem> = {}) => {
-    const item = items[index];
-    const answered = { ...item, ...patch };
-    if (item.done || !isAnswered(answered, format)) return;
-    patchItem(index, { ...patch, done: true });
-    if (!recordCalcAttempt(answered.problem.topic, isCorrect(answered, format)).ok) setSaveFailed(true);
-  };
-
-  const goNext = () => {
-    if (index + 1 < total) setIndex(index + 1);
-    else setFinished(true);
-    window.scrollTo(0, 0);
   };
 
   const retrySameFormula = () => {
@@ -562,6 +588,12 @@ export default function CalcDrillPage() {
             </>
           )}
         </div>
+
+        {(done || format === "choice") && (
+          <p className="hidden sm:flex justify-center mt-3 text-xs text-muted">
+            {done ? "Enter・→: 次の問題へ" : "1〜4: 選択肢 A〜D を選ぶ"}
+          </p>
+        )}
       </div>
     );
   }
