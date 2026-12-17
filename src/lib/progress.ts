@@ -9,6 +9,7 @@ export const PROGRESS_EXPORT_FORMAT = "jishu-hozen-progress-export";
 export const PROGRESS_IMPORT_MAX_CHARS = 2_000_000;
 export const MAX_EXAM_RESULTS = 50;
 export const MAX_STUDY_DAYS = 400;
+export const MAX_PRACTICAL_ATTEMPTS = 3;
 
 export interface LessonProgress {
   completedAt: string;
@@ -46,11 +47,23 @@ export interface ReviewItemState {
   reason: keyof typeof REVIEW_PRIORITY;
 }
 
+/** 実技（記述）1 回分の自己採点。 */
+export interface PracticalAttempt {
+  answerText: string;
+  /** 自分で「書けた」と判定した採点項目の番号（0 始まり） */
+  checkedIndices: number[];
+  score: number;
+  total: number;
+  date: string;
+}
+
 export interface UserProgress {
   targetGrade?: Grade;
   dailyReviewLimit?: DailyReviewLimit;
   reviewState?: Record<string, ReviewItemState>;
   calcStats?: Record<string, AnswerStat>;
+  /** 事例 id ごとの自己採点の履歴（古い順・直近 3 件） */
+  practicalAttempts?: Record<string, PracticalAttempt[]>;
   completedAttemptIds?: string[];
   /** 再開できる演習で、復習へ記録済みの設問（直近分のみ。古い順） */
   recordedOutcomes?: { attemptId: string; questionIds: string[] }[];
@@ -137,6 +150,28 @@ function validLimit(limit: unknown): limit is DailyReviewLimit {
   return limit === 10 || limit === 20 || limit === 40;
 }
 
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+// every() は疎配列の空きを読み飛ばすので、添字で全要素を調べる
+function validCheckedIndices(value: unknown, total: number): value is number[] {
+  if (!Array.isArray(value)) return false;
+  const seen = new Set<number>();
+  for (let i = 0; i < value.length; i++) {
+    const index: unknown = value[i];
+    if (!(i in value) || !isCount(index) || index >= total || seen.has(index)) return false;
+    seen.add(index);
+  }
+  return true;
+}
+
+function validPracticalAttempt(a: unknown): boolean {
+  return isObject(a) && typeof a.answerText === "string" && typeof a.date === "string"
+    && isCount(a.total) && validCheckedIndices(a.checkedIndices, a.total)
+    && a.score === a.checkedIndices.length;
+}
+
 // Both storage and imports contain freshly parsed JSON. Keep all extension fields.
 function validShape(p: Record<string, unknown>): boolean {
   if (!isObject(p.categories) || !Object.values(p.categories).every(
@@ -156,6 +191,10 @@ function validShape(p: Record<string, unknown>): boolean {
     && (examResults === undefined || (Array.isArray(examResults) && examResults.every(isObject)))
     && (answerLog === undefined || validStats(answerLog))
     && (p.calcStats === undefined || validStats(p.calcStats))
+    && (p.practicalAttempts === undefined || (isObject(p.practicalAttempts)
+      && Object.values(p.practicalAttempts).every(
+        (list) => Array.isArray(list) && list.every(validPracticalAttempt)
+      )))
     && (p.targetGrade === undefined || p.targetGrade === "1" || p.targetGrade === "2")
     && (p.dailyReviewLimit === undefined || validLimit(p.dailyReviewLimit))
     && (p.completedAttemptIds === undefined || (Array.isArray(p.completedAttemptIds)
@@ -694,6 +733,44 @@ export function markAttemptCompleted(attemptId: string): SaveResult {
     if (ids.includes(attemptId)) return "skip";
     p.completedAttemptIds = [...ids, attemptId].slice(-100);
   });
+}
+
+// ---------------------------------------------------------------------------
+// 実技（記述）の自己採点
+// ---------------------------------------------------------------------------
+
+export function savePracticalAttempt(
+  caseId: string,
+  attempt: Omit<PracticalAttempt, "date">
+): SaveResult {
+  return updateProgress((p) => {
+    const now = new Date();
+    const entry: PracticalAttempt = {
+      answerText: attempt.answerText,
+      checkedIndices: attempt.checkedIndices,
+      score: attempt.score,
+      total: attempt.total,
+      date: now.toISOString(),
+    };
+    if (!validId(caseId) || !validPracticalAttempt(entry)) return "invalid-argument";
+    // 検証済み（密・一意）なので、昇順のコピーにするだけでよい
+    entry.checkedIndices = [...entry.checkedIndices].sort((a, b) => a - b);
+    const all = p.practicalAttempts ?? {};
+    const previous = Object.hasOwn(all, caseId) ? all[caseId] : [];
+    // 計算プロパティ名なので "__proto__" のような id も自身のプロパティになる
+    p.practicalAttempts = { ...all, [caseId]: [...previous, entry].slice(-MAX_PRACTICAL_ATTEMPTS) };
+    touchStudyDay(p, jstDateKey(now));
+  });
+}
+
+/** 古い順。最後の要素が直近の回。 */
+export function getPracticalAttempts(caseId: string): PracticalAttempt[] {
+  const all = getAllPracticalAttempts();
+  return Object.hasOwn(all, caseId) ? all[caseId] : [];
+}
+
+export function getAllPracticalAttempts(): Record<string, PracticalAttempt[]> {
+  return getProgress().practicalAttempts ?? {};
 }
 
 // ---------------------------------------------------------------------------

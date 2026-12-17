@@ -22,6 +22,16 @@ export type CalcTopicId =
   | "reliability-parallel" // 並列システム信頼度
   | "ratio"; // 不良率・直行率など割合
 
+/** 数値直接入力の正解。value は表示単位（%・秒・V など）での四捨五入済みの値。 */
+export interface NumericAnswer {
+  value: number;
+  unit: string;
+  /** 解答に求める小数の桁数（四捨五入） */
+  decimalPlaces: number;
+  /** |入力 − value| の許容幅（最終桁の半単位） */
+  tolerance: number;
+}
+
 export interface CalcProblem {
   topic: CalcTopicId;
   topicLabel: string; // 日本語ラベル e.g. "設備総合効率(OEE)"
@@ -33,6 +43,13 @@ export interface CalcProblem {
   solution: string;
   /** the correct numeric answer as a display string (same text as options[answer]) */
   answerText: string;
+  numericAnswer: NumericAnswer;
+  /** 出題に使う式の識別子（「同じ公式でもう1問」の一致判定用） */
+  formulaKey: string;
+  /** ヒント1段目: 使う公式 */
+  formulaHint: string;
+  /** ヒント2段目: 公式に数値を代入した式（計算結果は含めない） */
+  substitutionHint: string;
 }
 
 export const CALC_TOPICS: { id: CalcTopicId; label: string; desc: string }[] = [
@@ -78,7 +95,8 @@ function pick<T>(arr: readonly T[]): T {
 /** Round to `d` decimal places, returning a number (avoids 0.1+0.2 noise). */
 function round(value: number, d = 0): number {
   const f = 10 ** d;
-  return Math.round(value * f) / f;
+  // 0.6885 × 100 が 68.849999… になるような誤差を打ち消してから四捨五入する
+  return Math.round(value * f * (1 + Number.EPSILON * 4)) / f;
 }
 
 /** Format a number with up to `d` decimals, trimming trailing zeros. */
@@ -137,12 +155,24 @@ function buildOptions(
   };
 }
 
+interface ProblemMeta {
+  /** 正解の値（表示単位。丸める前でよい） */
+  value: number;
+  unit: string;
+  decimalPlaces: number;
+  formulaHint: string;
+  substitutionHint: string;
+  /** 単元内に複数の式があるときだけ指定する */
+  formulaKey?: string;
+}
+
 function make(
   topic: CalcTopicId,
   question: string,
   correctText: string,
   distractors: string[],
-  solution: string
+  solution: string,
+  meta: ProblemMeta
 ): CalcProblem {
   const { options, answer } = buildOptions(correctText, distractors);
   return {
@@ -153,6 +183,15 @@ function make(
     answer,
     solution,
     answerText: correctText,
+    numericAnswer: {
+      value: round(meta.value, meta.decimalPlaces),
+      unit: meta.unit,
+      decimalPlaces: meta.decimalPlaces,
+      tolerance: 0.5 / 10 ** meta.decimalPlaces,
+    },
+    formulaKey: meta.formulaKey ?? topic,
+    formulaHint: meta.formulaHint,
+    substitutionHint: meta.substitutionHint,
   };
 }
 
@@ -192,7 +231,14 @@ function genOee(): CalcProblem {
     question,
     correct,
     [wrongNoQuality, wrongNoPerf, wrongAvg, wrongRound],
-    solution
+    solution,
+    {
+      value: oee * 100,
+      unit: "%",
+      decimalPlaces: 1,
+      formulaHint: "設備総合効率 = 時間稼働率 × 性能稼働率 × 良品率",
+      substitutionHint: `設備総合効率 = ${fmt(avail, 2)} × ${fmt(perf, 2)} × ${fmt(quality, 2)}`,
+    }
   );
 }
 
@@ -228,7 +274,14 @@ function genAvailability(): CalcProblem {
     question,
     correct,
     [wrongDownRate, wrongInverse, wrongVsDown, wrongOff],
-    solution
+    solution,
+    {
+      value: rate * 100,
+      unit: "%",
+      decimalPlaces: 1,
+      formulaHint: "時間稼働率 = (負荷時間 − 停止時間) ÷ 負荷時間",
+      substitutionHint: `時間稼働率 = (${load} − ${down}) ÷ ${load}`,
+    }
   );
 }
 
@@ -266,7 +319,14 @@ function genPerformance(): CalcProblem {
     question,
     correct,
     [wrongInverse, wrongMisDiv, wrongRate2, wrongOff],
-    solution
+    solution,
+    {
+      value: rate * 100,
+      unit: "%",
+      decimalPlaces: 1,
+      formulaHint: "性能稼働率 = (基準サイクルタイム × 加工数) ÷ 稼働時間",
+      substitutionHint: `性能稼働率 = (${fmt(cycle, 1)} × ${count}) ÷ ${run}`,
+    }
   );
 }
 
@@ -301,7 +361,14 @@ function genYield(): CalcProblem {
     question,
     correct,
     [wrongDefectRate, wrongVsDefect, wrongInverse, wrongOff],
-    solution
+    solution,
+    {
+      value: rate * 100,
+      unit: "%",
+      decimalPlaces: 1,
+      formulaHint: "良品率 = (加工数 − 不良数) ÷ 加工数",
+      substitutionHint: `良品率 = (${total} − ${defect}) ÷ ${total}`,
+    }
   );
 }
 
@@ -344,7 +411,14 @@ function genTakt(): CalcProblem {
     question,
     correct,
     [wrongInverse, wrongExtraDiv, wrongMinutes, wrongOff],
-    solution
+    solution,
+    {
+      value: takt,
+      unit: "秒",
+      decimalPlaces: 1,
+      formulaHint: "タクトタイム = 稼働時間(秒) ÷ 必要生産数",
+      substitutionHint: `タクトタイム = (${fmt(hours, 1)} × 3600) ÷ ${need}`,
+    }
   );
 }
 
@@ -377,7 +451,15 @@ function genMtbfMttr(): CalcProblem {
       question,
       correct,
       [wrongInverse, wrongPlusOne, wrongRaw, wrongOff],
-      solution
+      solution,
+      {
+        value: mtbf,
+        unit: "時間",
+        decimalPlaces: 1,
+        formulaKey: "mtbf",
+        formulaHint: "MTBF = 総動作時間 ÷ 故障回数",
+        substitutionHint: `MTBF = ${totalUp} ÷ ${failures}`,
+      }
     );
   }
 
@@ -408,7 +490,15 @@ function genMtbfMttr(): CalcProblem {
     question,
     correct,
     [wrongDownRate, wrongRatio, wrongMinus, wrongOff],
-    solution
+    solution,
+    {
+      value: a * 100,
+      unit: "%",
+      decimalPlaces: 2,
+      formulaKey: "availability-mtbf",
+      formulaHint: "稼働率 A = MTBF ÷ (MTBF + MTTR)",
+      substitutionHint: `稼働率 A = ${mtbf} ÷ (${mtbf} + ${fmt(mttr, 1)})`,
+    }
   );
 }
 
@@ -427,7 +517,14 @@ function genOhm(): CalcProblem {
     const wrongOff = `${fmt(v + pick([5, 10, -5, 2]), 1)}V`;
     const question = `抵抗 ${fmt(r, 0)}Ω に ${fmt(i, 1)}A の電流が流れているとき、両端の電圧は何 V か。`;
     const solution = `オームの法則: V = I × R = ${fmt(i, 1)} × ${fmt(r, 0)} = ${fmt(v, 2)}V`;
-    return make("ohm", question, correct, [wrongDivide, wrongAdd, wrongIdivR, wrongOff], solution);
+    return make("ohm", question, correct, [wrongDivide, wrongAdd, wrongIdivR, wrongOff], solution, {
+      value: v,
+      unit: "V",
+      decimalPlaces: 1,
+      formulaKey: "ohm-v",
+      formulaHint: "オームの法則: V = I × R",
+      substitutionHint: `V = ${fmt(i, 1)} × ${fmt(r, 0)}`,
+    });
   }
   if (askWhat === "I") {
     const correct = `${fmt(i, 2)}A`;
@@ -437,7 +534,14 @@ function genOhm(): CalcProblem {
     const wrongOff = `${fmt(i + pick([0.5, 1, -0.5]), 2)}A`;
     const question = `${fmt(v, 1)}V の電圧を ${fmt(r, 0)}Ω の抵抗に加えたとき、流れる電流は何 A か。`;
     const solution = `オームの法則: I = V ÷ R = ${fmt(v, 1)} ÷ ${fmt(r, 0)} = ${fmt(i, 2)}A`;
-    return make("ohm", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution);
+    return make("ohm", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution, {
+      value: i,
+      unit: "A",
+      decimalPlaces: 2,
+      formulaKey: "ohm-i",
+      formulaHint: "オームの法則 V = I × R を変形して I = V ÷ R",
+      substitutionHint: `I = ${fmt(v, 1)} ÷ ${fmt(r, 0)}`,
+    });
   }
   // askWhat === "R"
   const correct = `${fmt(r, 1)}Ω`;
@@ -447,7 +551,14 @@ function genOhm(): CalcProblem {
   const wrongOff = `${fmt(r + pick([5, 10, -5, 2]), 1)}Ω`;
   const question = `${fmt(v, 1)}V の電圧を加えると ${fmt(i, 1)}A の電流が流れた。この抵抗は何 Ω か。`;
   const solution = `オームの法則: R = V ÷ I = ${fmt(v, 1)} ÷ ${fmt(i, 1)} = ${fmt(r, 2)}Ω`;
-  return make("ohm", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution);
+  return make("ohm", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution, {
+    value: r,
+    unit: "Ω",
+    decimalPlaces: 1,
+    formulaKey: "ohm-r",
+    formulaHint: "オームの法則 V = I × R を変形して R = V ÷ I",
+    substitutionHint: `R = ${fmt(v, 1)} ÷ ${fmt(i, 1)}`,
+  });
 }
 
 /** 電力 P = V × I。 {P,V,I} のうち2つを与え、残り1つを問う。 */
@@ -465,7 +576,14 @@ function genPower(): CalcProblem {
     const wrongOff = `${fmt(p + pick([10, 50, -10, 100]), 1)}W`;
     const question = `${fmt(v, 0)}V の電源に ${fmt(i, 1)}A の電流が流れる負荷をつないだ。消費電力は何 W か。`;
     const solution = `電力: P = V × I = ${fmt(v, 0)} × ${fmt(i, 1)} = ${fmt(p, 1)}W`;
-    return make("power", question, correct, [wrongDivide, wrongAdd, wrongIoverV, wrongOff], solution);
+    return make("power", question, correct, [wrongDivide, wrongAdd, wrongIoverV, wrongOff], solution, {
+      value: p,
+      unit: "W",
+      decimalPlaces: 1,
+      formulaKey: "power-p",
+      formulaHint: "電力: P = V × I",
+      substitutionHint: `P = ${fmt(v, 0)} × ${fmt(i, 1)}`,
+    });
   }
   if (askWhat === "I") {
     const correct = `${fmt(i, 2)}A`;
@@ -475,7 +593,14 @@ function genPower(): CalcProblem {
     const wrongOff = `${fmt(i + pick([0.5, 1, -0.5]), 2)}A`;
     const question = `${fmt(v, 0)}V の電源で消費電力が ${fmt(p, 0)}W のとき、流れる電流は何 A か。`;
     const solution = `電力の式 P = V × I より I = P ÷ V = ${fmt(p, 0)} ÷ ${fmt(v, 0)} = ${fmt(i, 2)}A`;
-    return make("power", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution);
+    return make("power", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution, {
+      value: i,
+      unit: "A",
+      decimalPlaces: 2,
+      formulaKey: "power-i",
+      formulaHint: "電力の式 P = V × I を変形して I = P ÷ V",
+      substitutionHint: `I = ${fmt(p, 0)} ÷ ${fmt(v, 0)}`,
+    });
   }
   // askWhat === "V"
   const correct = `${fmt(v, 1)}V`;
@@ -485,7 +610,14 @@ function genPower(): CalcProblem {
   const wrongOff = `${fmt(v + pick([10, 24, -10]), 1)}V`;
   const question = `消費電力 ${fmt(p, 0)}W、電流 ${fmt(i, 1)}A の機器がある。電源電圧は何 V か。`;
   const solution = `電力の式 P = V × I より V = P ÷ I = ${fmt(p, 0)} ÷ ${fmt(i, 1)} = ${fmt(v, 2)}V`;
-  return make("power", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution);
+  return make("power", question, correct, [wrongMul, wrongInverse, wrongSub, wrongOff], solution, {
+    value: v,
+    unit: "V",
+    decimalPlaces: 1,
+    formulaKey: "power-v",
+    formulaHint: "電力の式 P = V × I を変形して V = P ÷ I",
+    substitutionHint: `V = ${fmt(p, 0)} ÷ ${fmt(i, 1)}`,
+  });
 }
 
 /** 直列システムの信頼度 = R1 × R2 × … (2〜3要素)。 */
@@ -518,7 +650,14 @@ function genReliabilitySeries(): CalcProblem {
     question,
     correct,
     [wrongAvg, wrongParallel, wrongMin, wrongOff],
-    solution
+    solution,
+    {
+      value: product * 100,
+      unit: "%",
+      decimalPlaces: 2,
+      formulaHint: "直列システムの信頼度 R = R1 × R2 × …",
+      substitutionHint: `R = ${rs.map((r) => fmt(r, 2)).join(" × ")}`,
+    }
   );
 }
 
@@ -553,7 +692,14 @@ function genReliabilityParallel(): CalcProblem {
     question,
     correct,
     [wrongSeries, wrongNoOneMinus, wrongSum, wrongOff],
-    solution
+    solution,
+    {
+      value: reliability * 100,
+      unit: "%",
+      decimalPlaces: 2,
+      formulaHint: "並列システムの信頼度 R = 1 − (1 − R1) × (1 − R2) × …",
+      substitutionHint: `R = 1 − ${rs.map((r) => `(1 − ${fmt(r, 2)})`).join(" × ")}`,
+    }
   );
 }
 
@@ -575,7 +721,14 @@ function genRatio(): CalcProblem {
     const question =
       `ある製品を ${produced}個 生産したところ、${defect}個 が不良であった。不良率はおよそいくらか。`;
     const solution = `不良率 = 不良数 ÷ 生産数 = ${defect} ÷ ${produced} = ${fmt(rate, 4)} ≒ ${correct}`;
-    return make("ratio", question, correct, [wrongGoodRate, wrongVsGood, wrongInverse, wrongOff], solution);
+    return make("ratio", question, correct, [wrongGoodRate, wrongVsGood, wrongInverse, wrongOff], solution, {
+      value: rate * 100,
+      unit: "%",
+      decimalPlaces: 2,
+      formulaKey: "defect-rate",
+      formulaHint: "不良率 = 不良数 ÷ 生産数",
+      substitutionHint: `不良率 = ${defect} ÷ ${produced}`,
+    });
   }
 
   // --- 直行率 = (手直しなしの良品数) / 投入数 ---
@@ -597,7 +750,14 @@ function genRatio(): CalcProblem {
   const solution =
     `一発良品数 = 投入数 − 手直し・不良数 = ${input} − ${rework} = ${straight}個\n` +
     `直行率 = 一発良品数 ÷ 投入数 = ${straight} ÷ ${input} = ${fmt(rate, 4)} ≒ ${correct}`;
-  return make("ratio", question, correct, [wrongReworkRate, wrongVsRework, wrongInverse, wrongOff], solution);
+  return make("ratio", question, correct, [wrongReworkRate, wrongVsRework, wrongInverse, wrongOff], solution, {
+    value: rate * 100,
+    unit: "%",
+    decimalPlaces: 2,
+    formulaKey: "straight-rate",
+    formulaHint: "直行率 = (投入数 − 手直し・不良数) ÷ 投入数",
+    substitutionHint: `直行率 = (${input} − ${rework}) ÷ ${input}`,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -639,4 +799,49 @@ export function generateDrill(n: number, topics?: CalcTopicId[]): CalcProblem[] 
     out.push(generateProblem(pick(pool)));
   }
   return out;
+}
+
+/**
+ * 同じ公式を使う別の問題を作る（数値は引き直し）。
+ * 単元内の式は最大 3 種類で偏りもないため、100 回以内に実質必ず一致する。
+ */
+export function generateSimilarProblem(source: CalcProblem): CalcProblem {
+  let next = generateProblem(source.topic);
+  for (
+    let k = 0;
+    k < 100 && (next.formulaKey !== source.formulaKey || next.question === source.question);
+    k++
+  ) {
+    next = generateProblem(source.topic);
+  }
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// 数値直接入力
+// ---------------------------------------------------------------------------
+
+/** 全角数字・全角小数点・全角マイナス・カンマ・前後空白を正規化する。数値でなければ null。 */
+export function parseNumericInput(raw: string): number | null {
+  let normalized = raw
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/．/g, ".")
+    // 全角ハイフンマイナス・数学記号のマイナス・かな入力の長音記号
+    .replace(/[－−ー]/g, "-")
+    .replace(/，/g, ",")
+    .trim();
+  // カンマは正しい 3 桁区切りだけ認める（"6,8.9" を 68.9 と読まない）
+  if (normalized.includes(",")) {
+    if (!/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(normalized)) return null;
+    normalized = normalized.replace(/,/g, "");
+  }
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+export function checkNumericAnswer(raw: string, expected: NumericAnswer): boolean {
+  const value = parseNumericInput(raw);
+  // 1e-9 は境界ちょうど（例: 68.85 − 68.9）の浮動小数誤差の吸収分
+  return value !== null && Math.abs(value - expected.value) <= expected.tolerance + 1e-9;
 }
