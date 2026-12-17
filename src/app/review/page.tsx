@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ExamRunner } from "@/components/exam-runner";
@@ -108,7 +108,7 @@ function ReviewPageInner() {
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
-  const [run, setRun] = useState<Run | null>(null);
+  const [run, setRun] = useState<(Run & { seq: number }) | null>(null);
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const { guard, dialog } = useStartGuard();
@@ -123,6 +123,7 @@ function ReviewPageInner() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     load();
     setGradeFilter(getTargetGrade() ?? "all");
     setReady(true);
@@ -130,7 +131,7 @@ function ReviewPageInner() {
 
   const begin = (next: Run) => {
     runSeq.current += 1;
-    setRun(next);
+    setRun({ ...next, seq: runSeq.current });
     window.scrollTo(0, 0);
   };
 
@@ -175,20 +176,23 @@ function ReviewPageInner() {
     });
   });
 
+  const startDueFromHome = useEffectEvent((limit: number) => {
+    guard(() => runDue(getTargetGrade() ?? "all", "all", limit));
+  });
+
   // ホームの「今日の点検」ボタンから直接開始する
   useEffect(() => {
     const start = searchParams.get("start");
     if (start !== "5" && start !== "daily") return;
     const limit = start === "5" ? 5 : getDailyReviewLimit();
-    guard(() => runDue(getTargetGrade() ?? "all", "all", limit));
+    startDueFromHome(limit);
     window.history.replaceState(null, "", pathname);
-    // guard / runDue は毎回作り直されるので依存に含めない
   }, [searchParams, pathname]);
 
   if (run) {
     return (
       <ExamRunner
-        key={runSeq.current}
+        key={run.seq}
         sessionMode="review"
         initialSession={run.initialSession}
         questions={run.questions}

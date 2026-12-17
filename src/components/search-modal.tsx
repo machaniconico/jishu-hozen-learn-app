@@ -16,13 +16,12 @@ export function SearchModal({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const bookmarks = useMemo(() => (open ? getBookmarks() : []), [open]);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    setBookmarks(getBookmarks());
     setTimeout(() => inputRef.current?.focus(), 40);
   }, [open]);
 

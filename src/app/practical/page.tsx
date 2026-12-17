@@ -100,6 +100,7 @@ export default function PracticalPage() {
 
   // localStorage は描画後に読む（静的書き出しの HTML と初回描画を一致させる）
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     setAttempts(getAllPracticalAttempts());
   }, []);
 

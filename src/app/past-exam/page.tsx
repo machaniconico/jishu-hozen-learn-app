@@ -42,6 +42,7 @@ function PastExamPageInner() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     loadScores();
   }, []);
 

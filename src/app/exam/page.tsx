@@ -63,6 +63,7 @@ function ExamPageInner() {
     /** 予想模試のみ。完了時に固定セット別スコアを保存する */
     officialId?: string;
     initialSession?: ExamSession;
+    seq: number;
   } | null>(null);
   // 同じ問題構成でも「もう一度」で ExamRunner を作り直すための通し番号
   const runSeq = useRef(0);
@@ -77,6 +78,7 @@ function ExamPageInner() {
   useOnTargetGradeChange((g) => g && setGrade(g));
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL クエリと localStorage の受験級はマウント後に反映する
     reloadHistory();
     const g = searchParams.get("grade") ?? getTargetGrade();
     const t = searchParams.get("tab");
@@ -92,6 +94,7 @@ function ExamPageInner() {
     });
     runSeq.current += 1;
     setRun({
+      seq: runSeq.current,
       questions,
       limit,
       title,
@@ -115,6 +118,7 @@ function ExamPageInner() {
     const id = officialExamId(g, setIndex);
     runSeq.current += 1;
     setRun({
+      seq: runSeq.current,
       questions,
       limit: timed ? 3600 : null,
       title: `${g}級 予想模試 第${setIndex}回（50問・${timed ? "60分" : "時間無制限"}）`,
@@ -132,6 +136,7 @@ function ExamPageInner() {
   useResumeParam("exam", (session, questions) => {
     runSeq.current += 1;
     setRun({
+      seq: runSeq.current,
       questions,
       limit: session.timeLimitSec,
       title: session.title,
@@ -147,7 +152,7 @@ function ExamPageInner() {
     const officialId = run.officialId;
     return (
       <ExamRunner
-        key={`${run.examId}-${runSeq.current}`}
+        key={`${run.examId}-${run.seq}`}
         sessionMode={officialId ? "past-exam" : "exam"}
         initialSession={run.initialSession}
         questions={run.questions}

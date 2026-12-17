@@ -12,11 +12,10 @@ export interface FlashcardItem {
 
 interface FlashcardDeckProps {
   cards: FlashcardItem[];
-  deckId: string;
   onFinish?: (knew: number, didnt: number) => void;
 }
 
-export function FlashcardDeck({ cards, deckId: _deckId, onFinish }: FlashcardDeckProps) {
+export function FlashcardDeck({ cards, onFinish }: FlashcardDeckProps) {
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [knew, setKnew] = useState(0);

@@ -172,6 +172,21 @@ function validPracticalAttempt(a: unknown): boolean {
     && a.score === a.checkedIndices.length;
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// ダッシュボード等が直接読む ExamResult の必須フィールドを型検証する
+function validExamResult(r: unknown): boolean {
+  return isObject(r) && typeof r.examId === "string"
+    && (r.grade === "1" || r.grade === "2") && typeof r.date === "string"
+    && isFiniteNumber(r.correct) && isFiniteNumber(r.total)
+    && isFiniteNumber(r.percent) && isFiniteNumber(r.durationSec)
+    && typeof r.passed === "boolean"
+    && Array.isArray(r.subjects) && r.subjects.every(isObject)
+    && Array.isArray(r.wrongIds) && r.wrongIds.every((id) => typeof id === "string");
+}
+
 // Both storage and imports contain freshly parsed JSON. Keep all extension fields.
 function validShape(p: Record<string, unknown>): boolean {
   if (!isObject(p.categories) || !Object.values(p.categories).every(
@@ -188,7 +203,7 @@ function validShape(p: Record<string, unknown>): boolean {
       && studyDays.every((day) => typeof day === "string" && DATE_KEY.test(day))))
     && (bookmarks === undefined || (Array.isArray(bookmarks)
       && bookmarks.every((id) => typeof id === "string")))
-    && (examResults === undefined || (Array.isArray(examResults) && examResults.every(isObject)))
+    && (examResults === undefined || (Array.isArray(examResults) && examResults.every(validExamResult)))
     && (answerLog === undefined || validStats(answerLog))
     && (p.calcStats === undefined || validStats(p.calcStats))
     && (p.practicalAttempts === undefined || (isObject(p.practicalAttempts)

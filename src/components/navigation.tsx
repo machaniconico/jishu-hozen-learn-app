@@ -205,9 +205,12 @@ export function Navigation() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
+  // 画面遷移したらメニューを閉じる（effect を使わず描画中に調整する）
+  const [menuPath, setMenuPath] = useState(pathname);
+  if (menuPath !== pathname) {
+    setMenuPath(pathname);
     setMobileOpen(false);
-  }, [pathname]);
+  }
 
   const tabs = [
     { id: "today", href: "/", label: "今日", Icon: TodayIcon },

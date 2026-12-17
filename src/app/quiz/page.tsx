@@ -43,6 +43,7 @@ function QuizPageInner() {
   useEffect(() => {
     const g = searchParams.get("grade") ?? getTargetGrade();
     const c = searchParams.get("category");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL クエリと localStorage の受験級はマウント後に反映する
     if (g === "1" || g === "2") setGrade(g);
     if (c && CATEGORIES.some((x) => x.id === c)) setCategory(c as CategoryId);
   }, [searchParams]);

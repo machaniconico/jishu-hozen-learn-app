@@ -46,7 +46,6 @@ export default function FlashcardsPage() {
           <FlashcardDeck
             key={sessionKey}
             cards={cards}
-            deckId={deckId}
             onFinish={(knew, didnt) => saveFlashcardStats(deckId, knew, didnt)}
           />
         )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CATEGORIES,
@@ -36,6 +36,7 @@ import { OFFICIAL_EXAMS } from "@/lib/past-exam-data";
 import { QUESTION_CATEGORY_MAP, QUESTION_GRADE_MAP, getBankStats } from "@/lib/question-bank";
 import { CALC_TOPICS } from "@/lib/calc-generator";
 import { CategoryIcon } from "@/components/icons";
+import { ConfirmDialog, type DialogAction } from "@/components/confirm-dialog";
 import { notifyProgressChange, useOnTargetGradeChange } from "@/lib/client-state";
 import { chipClass } from "@/lib/ui";
 import { PASS_LINE, type ExamResult } from "@/lib/exam-types";
@@ -61,17 +62,11 @@ function downloadJson(json: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function restore(file: File) {
-  if (!confirm("現在の学習進捗をすべて選択したファイルの内容に置き換えます。復元しますか？")) return;
-  try {
-    const result = importProgressJson(await file.text());
-    if (!result.ok) return alert(messages[result.reason]);
-    alert("学習進捗を復元しました。");
-    window.location.reload();
-  } catch {
-    alert("ファイルを読み込めませんでした。");
-  }
-}
+/** 実行前に確認が必要な操作 */
+/** 復元はファイルを読み終えてから確認するので、読み込んだ JSON 文字列を持つ */
+type PendingAction = { kind: "restore"; fileName: string; json: string } | { kind: "reset" };
+
+type Notice = { tone: "success" | "error"; text: string };
 
 interface CategoryStats {
   grade: Grade;
@@ -98,14 +93,21 @@ export default function DashboardPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [scope, setScope] = useState<Grade | "all">("all");
   const [calcStats, setCalcStats] = useState<Record<string, AnswerStat>>({});
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  // ファイル読み込みの世代番号。読み込み中にリセット等が押されたら進め、古い読み込み結果を捨てる
+  const fileReadGeneration = useRef(0);
 
   // 初期表示は受験級。以後はタブで自由に切り替える
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     setScope(getTargetGrade() ?? "all");
   }, []);
   useOnTargetGradeChange((g) => setScope(g ?? "all"));
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     setStatus(getProgressStatus());
     const newStats: CategoryStats[] = [];
     for (const grade of ["2", "1"] as Grade[]) {
@@ -144,11 +146,15 @@ export default function DashboardPage() {
     notifyProgressChange();
   };
 
+  const showError = (text: string) => setNotice({ tone: "error", text });
+  const showSuccess = (text: string) => setNotice({ tone: "success", text });
+
   const onSetDate = (v: string) => {
+    setNotice(null);
     const result = setExamDate(v || null);
     if (!result.ok) {
       refresh();
-      return alert(messages[result.reason]);
+      return showError(messages[result.reason]);
     }
     setExamDateState(v);
     setDaysLeft(getDaysUntilExam());
@@ -167,24 +173,67 @@ export default function DashboardPage() {
   const scopeLabel = scope === "all" ? "全級" : `${scope}級`;
   const overallPercent = allLessonsCount > 0 ? Math.round((allCompleted / allLessonsCount) * 100) : 0;
 
-  const reset = () => {
-    if (confirm("すべての学習進捗とブラウザ内のバックアップを削除しますか？取り消せません。")) {
-      const result = resetAllProgress();
-      if (!result.ok) alert(messages[result.reason]);
+  // 確認ダイアログを開く前にファイルを読み切る。確定後の処理に await を挟まないため
+  const onPickFile = async (file: File) => {
+    const generation = ++fileReadGeneration.current;
+    setNotice(null);
+    setPending(null);
+    setReadingFile(true);
+    let json: string;
+    try {
+      json = await file.text();
+    } catch {
+      if (generation !== fileReadGeneration.current) return;
+      setReadingFile(false);
+      return showError("ファイルを読み込めませんでした。");
+    }
+    // 読み込み中にリセットや別ファイル選択が起きていたら、この結果は使わない
+    if (generation !== fileReadGeneration.current) return;
+    setReadingFile(false);
+    setPending({ kind: "restore", fileName: file.name, json });
+  };
+
+  const requestReset = () => {
+    // 読み込み中の復元は破棄する
+    fileReadGeneration.current++;
+    setReadingFile(false);
+    setPending({ kind: "reset" });
+  };
+
+  // 確定後は同期処理だけで完結させ、別の操作が割り込む隙を作らない
+  const runPending = (action: PendingAction) => {
+    setPending(null);
+    setNotice(null);
+    if (action.kind === "restore") {
+      const result = importProgressJson(action.json);
       refresh();
+      if (!result.ok) return showError(messages[result.reason]);
+      showSuccess("学習進捗を復元しました。");
+    } else {
+      const result = resetAllProgress();
+      refresh();
+      if (!result.ok) return showError(messages[result.reason]);
+      showSuccess("学習進捗を削除しました。");
     }
   };
 
+  // 先頭のボタンが初期フォーカスになるので、安全な「キャンセル」を先に置く
+  const dialogActions = (action: PendingAction, label: string): DialogAction[] => [
+    { label: "キャンセル", onClick: () => setPending(null) },
+    { label, variant: "danger", onClick: () => runPending(action) },
+  ];
+
   const exportData = () => {
+    setNotice(null);
     if (protectedData) {
       const raw = getRawProgress();
-      if (raw === null) return alert("保存データを取得できませんでした。");
+      if (raw === null) return showError("保存データを取得できませんでした。");
       return downloadJson(raw, "jishu-hozen-progress-raw.json");
     }
     const result = exportProgressJson();
     if (!result.ok) {
       refresh();
-      return alert(messages[result.reason]);
+      return showError(messages[result.reason]);
     }
     downloadJson(result.json, result.filename);
   };
@@ -205,22 +254,54 @@ export default function DashboardPage() {
           <button onClick={exportData} className="rounded-lg bg-panel border border-line min-h-11 inline-flex items-center px-3 text-info">
             {protectedData ? "生データを書き出す" : "進捗を書き出す"}
           </button>
-          <label className="cursor-pointer rounded-lg bg-panel border border-line min-h-11 inline-flex items-center px-3 text-info focus-within:ring-2">
+          <label className="cursor-pointer rounded-lg bg-panel border border-line min-h-11 inline-flex items-center px-3 text-info focus-within:ring-2 has-disabled:cursor-not-allowed has-disabled:opacity-50">
             JSONから復元
             <input
               type="file"
               accept=".json"
               className="sr-only"
+              disabled={readingFile}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
-                if (file) void restore(file);
+                if (file) void onPickFile(file);
               }}
             />
           </label>
-          <button onClick={reset} className="min-h-11 text-sm text-danger underline">進捗をリセット</button>
+          <button type="button" onClick={requestReset} className="min-h-11 text-sm text-danger underline">進捗をリセット</button>
         </div>
       </div>
+
+      {/* 読み上げのため、成功通知の live region は常に置いておく */}
+      <div role="status">
+        {notice?.tone === "success" && <NoticeBanner notice={notice} onClose={() => setNotice(null)} />}
+      </div>
+      {notice?.tone === "error" && (
+        <div role="alert">
+          <NoticeBanner notice={notice} onClose={() => setNotice(null)} />
+        </div>
+      )}
+
+      {pending?.kind === "restore" && (
+        <ConfirmDialog
+          title="学習進捗を復元しますか？"
+          message={
+            <>
+              現在の学習進捗をすべて「<span className="break-all text-ink">{pending.fileName}</span>」の内容に置き換えます。
+            </>
+          }
+          onClose={() => setPending(null)}
+          actions={dialogActions(pending, "置き換えて復元する")}
+        />
+      )}
+      {pending?.kind === "reset" && (
+        <ConfirmDialog
+          title="学習進捗をすべて削除しますか？"
+          message="すべての学習進捗とブラウザ内のバックアップを削除します。この操作は取り消せません。"
+          onClose={() => setPending(null)}
+          actions={dialogActions(pending, "すべて削除する")}
+        />
+      )}
 
       <div className="flex flex-wrap gap-2 mb-6" role="group" aria-label="表示する級">
         {([["all", "全級"], ["2", "2級"], ["1", "1級"]] as const).map(([id, label]) => (
@@ -437,6 +518,18 @@ export default function DashboardPage() {
           })}
         </div>
       </section>
+    </div>
+  );
+}
+
+function NoticeBanner({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  const tone = notice.tone === "success" ? "border-success text-success" : "border-danger text-danger";
+  return (
+    <div className={`mb-6 flex items-center justify-between gap-3 rounded-xl border bg-panel py-2 pl-4 pr-2 text-sm ${tone}`}>
+      <p className="leading-relaxed">{notice.text}</p>
+      <button type="button" onClick={onClose} className="min-h-11 shrink-0 rounded-lg px-3 text-ink hover:bg-raised">
+        閉じる
+      </button>
     </div>
   );
 }
