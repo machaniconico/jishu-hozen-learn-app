@@ -34,7 +34,24 @@ export interface LastLessonRecord {
   visitedAt: string;
 }
 
+const REVIEW_INTERVALS = [1, 3, 7, 14, 30] as const;
+const REVIEW_PRIORITY = { wrong: 0, unanswered: 1, flagged: 2 };
+type DailyReviewLimit = 10 | 20 | 40;
+
+export interface ReviewItemState {
+  box: 0 | 1 | 2 | 3 | 4;
+  dueDate: string;
+  lastPromotedDate?: string;
+  graduated?: boolean;
+  reason: keyof typeof REVIEW_PRIORITY;
+}
+
 export interface UserProgress {
+  targetGrade?: Grade;
+  dailyReviewLimit?: DailyReviewLimit;
+  reviewState?: Record<string, ReviewItemState>;
+  calcStats?: Record<string, AnswerStat>;
+  completedAttemptIds?: string[];
   schemaVersion: 2;
   categories: Record<string, CategoryProgress>;
   pastExamScores?: Record<string, { score: number; total: number; date: string }>;
@@ -96,6 +113,27 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function validStats(stats: unknown): boolean {
+  return isObject(stats) && Object.values(stats).every(
+    (stat) => isObject(stat) && typeof stat.correct === "number"
+      && typeof stat.wrong === "number" && typeof stat.lastSeen === "string"
+  );
+}
+
+function validReviewItem(item: unknown): boolean {
+  return isObject(item) && typeof item.box === "number" && Number.isInteger(item.box)
+    && item.box >= 0 && item.box < REVIEW_INTERVALS.length
+    && typeof item.reason === "string" && Object.hasOwn(REVIEW_PRIORITY, item.reason)
+    && typeof item.dueDate === "string" && validDate(item.dueDate)
+    && (item.graduated === undefined || typeof item.graduated === "boolean")
+    && (item.lastPromotedDate === undefined
+      || (typeof item.lastPromotedDate === "string" && validDate(item.lastPromotedDate)));
+}
+
+function validLimit(limit: unknown): limit is DailyReviewLimit {
+  return limit === 10 || limit === 20 || limit === 40;
+}
+
 // Both storage and imports contain freshly parsed JSON. Keep all extension fields.
 function validShape(p: Record<string, unknown>): boolean {
   if (!isObject(p.categories) || !Object.values(p.categories).every(
@@ -113,10 +151,14 @@ function validShape(p: Record<string, unknown>): boolean {
     && (bookmarks === undefined || (Array.isArray(bookmarks)
       && bookmarks.every((id) => typeof id === "string")))
     && (examResults === undefined || (Array.isArray(examResults) && examResults.every(isObject)))
-    && (answerLog === undefined || (isObject(answerLog) && Object.values(answerLog).every(
-      (stat) => isObject(stat) && typeof stat.correct === "number"
-        && typeof stat.wrong === "number" && typeof stat.lastSeen === "string"
-    )))
+    && (answerLog === undefined || validStats(answerLog))
+    && (p.calcStats === undefined || validStats(p.calcStats))
+    && (p.targetGrade === undefined || p.targetGrade === "1" || p.targetGrade === "2")
+    && (p.dailyReviewLimit === undefined || validLimit(p.dailyReviewLimit))
+    && (p.completedAttemptIds === undefined || (Array.isArray(p.completedAttemptIds)
+      && p.completedAttemptIds.every((id) => typeof id === "string")))
+    && (p.reviewState === undefined || (isObject(p.reviewState)
+      && Object.values(p.reviewState).every(validReviewItem)))
     && (lessonNotes === undefined || (isObject(lessonNotes)
       && Object.values(lessonNotes).every((note) => typeof note === "string")));
 }
@@ -387,19 +429,23 @@ export function logAnswer(questionId: string, isCorrect: boolean): SaveResult {
 export function logAnswers(entries: Array<{ id: string; correct: boolean }>): SaveResult {
   return updateProgress((progress) => {
     if (entries.length === 0) return "skip";
-    if (!progress.answerLog) progress.answerLog = {};
-    const now = new Date().toISOString();
-    for (const e of entries) {
-      const stat = Object.hasOwn(progress.answerLog, e.id)
-        ? progress.answerLog[e.id]
-        : { correct: 0, wrong: 0, lastSeen: "" };
-      if (e.correct) stat.correct += 1;
-      else stat.wrong += 1;
-      stat.lastSeen = now;
-      progress.answerLog[e.id] = stat;
-    }
-    touchStudyDay(progress);
+    const log = progress.answerLog ??= {};
+    const now = new Date();
+    for (const e of entries) incrementStat(log, e.id, e.correct, now);
+    touchStudyDay(progress, jstDateKey(now));
   });
+}
+
+function incrementStat(log: Record<string, AnswerStat>, id: string, correct: boolean, now: Date) {
+  if (!Object.hasOwn(log, id)) {
+    // Define an own data property even for ids such as "__proto__".
+    Object.defineProperty(log, id, {
+      value: { correct: 0, wrong: 0, lastSeen: "" }, enumerable: true, writable: true, configurable: true,
+    });
+  }
+  const stat = log[id];
+  stat[correct ? "correct" : "wrong"]++;
+  stat.lastSeen = now.toISOString();
 }
 
 export function getAnswerStat(questionId: string): AnswerStat | null {
@@ -415,7 +461,10 @@ export function getAnswerLog(): Record<string, AnswerStat> {
  * yet clearly mastered (correct attempts have not pulled ahead by 2+).
  */
 export function getWrongQuestionIds(): string[] {
-  const log = getAnswerLog();
+  return wrongQuestionIds(getAnswerLog());
+}
+
+function wrongQuestionIds(log: Record<string, AnswerStat>): string[] {
   return Object.entries(log)
     .filter(([, s]) => s.wrong > 0 && s.correct < s.wrong + 2)
     .sort((a, b) => b[1].wrong - a[1].wrong)
@@ -466,18 +515,173 @@ export function getExamDate(): string | null {
 }
 
 export function getDaysUntilExam(): number | null {
-  const d = getExamDate();
+  return daysUntilExam(getExamDate(), jstDateKey());
+}
+
+function daysUntilExam(d: string | null, today: string): number | null {
   if (!d || !validDate(d)) return null;
-  return (Date.parse(d) - Date.parse(jstDateKey())) / DAY_MS;
+  return (Date.parse(d) - Date.parse(today)) / DAY_MS;
+}
+
+export function getTargetGrade(): Grade | null {
+  return getProgress().targetGrade ?? null;
+}
+
+export function setTargetGrade(grade: Grade | null): SaveResult {
+  return updateProgress((p) => {
+    if (grade === null) delete p.targetGrade;
+    else if (grade === "1" || grade === "2") p.targetGrade = grade;
+    else return "invalid-argument";
+  });
+}
+
+export function getDailyReviewLimit(): DailyReviewLimit {
+  return getProgress().dailyReviewLimit ?? 20;
+}
+
+export function setDailyReviewLimit(limit: DailyReviewLimit): SaveResult {
+  return updateProgress((p) => {
+    if (!validLimit(limit)) return "invalid-argument";
+    p.dailyReviewLimit = limit;
+  });
+}
+
+function validId(id: string): boolean {
+  return typeof id === "string" && id.trim().length > 0;
+}
+
+function addDays(day: string, days: number): string {
+  return new Date(Date.parse(day) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+function reviewIntervalCap(examDate: string | undefined, today: string): number {
+  const daysLeft = daysUntilExam(examDate ?? null, today);
+  return daysLeft && daysLeft > 0 ? Math.max(1, Math.floor(daysLeft / 2)) : Infinity;
+}
+
+function reviewOverdueDays({ box, dueDate, reason, lastPromotedDate }: ReviewItemState, today: string, cap: number): number {
+  // A flagged retry keeps its box but has a one-day interval until promoted again.
+  const retry = reason === "flagged" && (!lastPromotedDate || dueDate === addDays(lastPromotedDate, 1));
+  const interval = retry ? 1 : REVIEW_INTERVALS[box];
+  const advance = interval - Math.min(interval, cap);
+  return (Date.parse(today) - Date.parse(dueDate)) / DAY_MS + advance;
+}
+
+export function recordReviewOutcome(
+  questionId: string,
+  outcome: "correct" | "wrong" | "flagged-correct" | "unanswered"
+): SaveResult {
+  return updateProgress((p) => {
+    if (!validId(questionId) || !["correct", "wrong", "flagged-correct", "unanswered"].includes(outcome)) {
+      return "invalid-argument";
+    }
+    const now = new Date();
+    const today = jstDateKey(now);
+    const previous = p.reviewState && Object.hasOwn(p.reviewState, questionId)
+      ? p.reviewState[questionId] : undefined;
+
+    if (outcome !== "unanswered") {
+      incrementStat(p.answerLog ??= {}, questionId, outcome !== "wrong", now);
+      touchStudyDay(p, today);
+    }
+    if (outcome === "correct") {
+      if (!previous || previous.graduated || previous.lastPromotedDate === today) return;
+      if (reviewOverdueDays(previous, today, reviewIntervalCap(p.examDate, today)) < 0) return;
+      previous.lastPromotedDate = today;
+      if (previous.box === 4) {
+        previous.graduated = true;
+        return;
+      }
+      previous.box++;
+      previous.dueDate = addDays(today, REVIEW_INTERVALS[previous.box]);
+      return;
+    }
+
+    // Retain today's promotion marker across retries, including a reset to box 0.
+    const item: ReviewItemState = {
+      box: outcome === "flagged-correct" && previous && !previous.graduated ? previous.box : 0,
+      reason: outcome === "flagged-correct" ? "flagged" : outcome,
+      dueDate: outcome === "unanswered" ? today : addDays(today, 1),
+    };
+    if (previous?.lastPromotedDate === today) item.lastPromotedDate = today;
+    p.reviewState = { ...p.reviewState, [questionId]: item };
+  });
+}
+
+export interface ReviewQueueOptions {
+  grade?: Grade;
+  questionGradeMap?: Record<string, Grade>;
+  limit?: number;
+}
+
+export interface DueReviewItem {
+  id: string;
+  box: number;
+  dueDate: string;
+  reason: ReviewItemState["reason"];
+  overdueDays: number;
+}
+
+/** Keep the scheduled date visible. Only eligibility and lateness use the shorter interval. */
+export function getDueReviewSummary({ grade, questionGradeMap, limit }: ReviewQueueOptions = {}) {
+  const p = getProgress();
+  const today = jstDateKey();
+  const cap = reviewIntervalCap(p.examDate, today);
+  const reviewState = p.reviewState ?? {};
+  const items = new Map(Object.entries(reviewState));
+  for (const id of wrongQuestionIds(p.answerLog ?? {})) {
+    if (!Object.hasOwn(reviewState, id)) items.set(id, { box: 0, dueDate: today, reason: "wrong" });
+  }
+
+  const queue: DueReviewItem[] = [];
+  for (const [id, item] of items) {
+    if (item.graduated || (grade && questionGradeMap && questionGradeMap[id] !== grade)) continue;
+    const { box, dueDate, reason } = item;
+    const overdueDays = reviewOverdueDays(item, today, cap);
+    if (overdueDays >= 0) queue.push({ id, box, dueDate, reason, overdueDays });
+  }
+  queue.sort((a, b) => b.overdueDays - a.overdueDays || a.box - b.box
+    || REVIEW_PRIORITY[a.reason] - REVIEW_PRIORITY[b.reason]);
+  return { total: queue.length, queue: limit === undefined ? queue : queue.slice(0, Math.max(0, limit)) };
+}
+
+export function getDueReviewQueue(options?: ReviewQueueOptions): DueReviewItem[] {
+  return getDueReviewSummary(options).queue;
+}
+
+export function recordCalcAttempt(topicId: string, isCorrect: boolean): SaveResult {
+  return updateProgress((p) => {
+    if (!validId(topicId) || typeof isCorrect !== "boolean") return "invalid-argument";
+    const now = new Date();
+    incrementStat(p.calcStats ??= {}, topicId, isCorrect, now);
+    touchStudyDay(p, jstDateKey(now));
+  });
+}
+
+export function getCalcStats(): Record<string, AnswerStat> {
+  return getProgress().calcStats ?? {};
+}
+
+export function hasCompletedAttempt(attemptId: string): boolean {
+  return getProgress().completedAttemptIds?.includes(attemptId) ?? false;
+}
+
+export function markAttemptCompleted(attemptId: string): SaveResult {
+  return updateProgress((p) => {
+    if (!validId(attemptId)) return "invalid-argument";
+    const ids = p.completedAttemptIds ?? [];
+    if (ids.includes(attemptId)) return "skip";
+    p.completedAttemptIds = [...ids, attemptId].slice(-100);
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Study streak
 // ---------------------------------------------------------------------------
 
-function touchStudyDay(progress: UserProgress) {
+function touchStudyDay(progress: UserProgress, today = jstDateKey()) {
   const days = new Set(progress.studyDays);
-  days.add(jstDateKey());
+  days.add(today);
   progress.studyDays = Array.from(days).sort().slice(-MAX_STUDY_DAYS);
 }
 

@@ -45,6 +45,9 @@ export interface ExamResult {
   subjects: SubjectScore[];
   /** ids of questions answered incorrectly */
   wrongIds: string[];
+  interruptedCount?: number;
+  interruptedMinutes?: number;
+  unansweredCount?: number;
 }
 
 /** Passing thresholds used by the exam runner. JIPM publishes ~60% per subject. */
