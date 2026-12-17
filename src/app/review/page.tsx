@@ -8,6 +8,7 @@ import { ResumeSessionCard } from "@/components/home-resume-banner";
 import { useStartGuard } from "@/components/use-start-guard";
 import { useResumeParam } from "@/components/use-resume-param";
 import { CategoryIcon, TagIcon } from "@/components/icons";
+import { RelatedLessonLink } from "@/components/related-lesson-link";
 import type { ExamSession } from "@/lib/exam-session";
 import { getDueQuestions } from "@/lib/exam-runtime";
 import { chipClass } from "@/lib/ui";
@@ -89,6 +90,7 @@ function ReviewCard({ q, stat }: { q: BankQuestion; stat: AnswerStat | null }) {
               <span className="font-semibold text-info">解説：</span>
               {q.explanation}
             </p>
+            <RelatedLessonLink q={q} />
           </div>
         )}
       </div>

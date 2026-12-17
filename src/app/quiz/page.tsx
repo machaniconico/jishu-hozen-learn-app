@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ExamRunner } from "@/components/exam-runner";
@@ -12,7 +12,7 @@ import type { ExamSession } from "@/lib/exam-session";
 import { chipClass } from "@/lib/ui";
 import { useOnTargetGradeChange } from "@/lib/client-state";
 import {
-  buildPracticeSet,
+  buildPracticeSetFrom,
   getBankQuestions,
   getBankStats,
   type QuestionPriority,
@@ -20,6 +20,7 @@ import {
 import type { BankQuestion } from "@/lib/exam-types";
 import { CATEGORIES, type Grade, type CategoryId } from "@/lib/lessons-data";
 import { getAnswerLog, getTargetGrade } from "@/lib/progress";
+import { getLessonById, getQuestionsForLesson } from "@/lib/lesson-question-map";
 
 const COUNTS = [5, 10, 20, 30] as const;
 
@@ -38,32 +39,84 @@ function QuizPageInner() {
   const [runNonce, setRunNonce] = useState(0);
   const { guard, dialog } = useStartGuard();
   // 出題中に切り替えても、実行中の演習の級は変えない
-  useOnTargetGradeChange((g) => !run && setGrade(g ?? "all"));
+  // 講義の絞り込みは URL の ?lesson= だけを状態源にする（存在しない id は無視）
+  const lessonParam = searchParams.get("lesson");
+  const lesson = getLessonById(lessonParam ?? "");
+  const lessonPool = useMemo(() => (lesson ? getQuestionsForLesson(lesson.id) : []), [lesson]);
 
+  const clearLesson = () => {
+    if (lessonParam === null) return;
+    // 解除後の画面状態は講義の級・科目（または直後に選んだ値）なので、
+    // 食い違う grade / category も URL から外して画面状態と一致させる
+    const url = new URL(window.location.href);
+    url.searchParams.delete("lesson");
+    url.searchParams.delete("grade");
+    url.searchParams.delete("category");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  };
+
+  // 出題中に切り替えても、実行中の演習の級は変えない
+  useOnTargetGradeChange((g) => {
+    if (run) return;
+    setGrade(g ?? "all");
+    clearLesson();
+  });
+
+  const gradeParam = searchParams.get("grade");
+  const categoryParam = searchParams.get("category");
+  const paramsApplied = useRef(false);
   useEffect(() => {
-    const g = searchParams.get("grade") ?? getTargetGrade();
-    const c = searchParams.get("category");
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL クエリと localStorage の受験級はマウント後に反映する
+    // 受験級の既定値は初回だけ。解除で grade が URL から消えても画面状態は上書きしない
+    const first = !paramsApplied.current;
+    paramsApplied.current = true;
+    const g = gradeParam ?? (first ? getTargetGrade() : null);
+    // URL クエリと localStorage の受験級はマウント後に反映する
     if (g === "1" || g === "2") setGrade(g);
-    if (c && CATEGORIES.some((x) => x.id === c)) setCategory(c as CategoryId);
-  }, [searchParams]);
+    if (categoryParam && CATEGORIES.some((x) => x.id === categoryParam)) {
+      setCategory(categoryParam as CategoryId);
+    }
+  }, [gradeParam, categoryParam]);
+
+  // 上の effect より後に置き、講義指定があれば級・科目を講義側に合わせる
+  useEffect(() => {
+    const target = getLessonById(lessonParam ?? "");
+    if (!target) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL クエリはマウント後に反映する
+    setGrade(target.grade);
+    setCategory(target.category);
+    setDifficulty("all");
+  }, [lessonParam]);
 
   const stats = getBankStats();
 
-  const matchingCount = useMemo(() => {
+  const pool = useMemo(() => {
+    if (lesson) {
+      return lessonPool.filter((q) => difficulty === "all" || q.difficulty === difficulty);
+    }
     const filter: { grade?: Grade; category?: CategoryId; difficulty?: 1 | 2 | 3 } = {};
     if (grade !== "all") filter.grade = grade;
     if (category !== "all") filter.category = category;
     if (difficulty !== "all") filter.difficulty = difficulty;
-    return getBankQuestions(filter).length;
-  }, [grade, category, difficulty]);
+    return getBankQuestions(filter);
+  }, [lesson, lessonPool, grade, category, difficulty]);
+  const matchingCount = pool.length;
+
+  // 講義の関連問題が 30 問未満なら、選べる問題数を該当数で打ち切る
+  const maxCount = COUNTS[COUNTS.length - 1];
+  const countOptions =
+    lesson && matchingCount > 0 && matchingCount < maxCount
+      ? [
+          ...COUNTS.filter((n) => n < matchingCount).map((n) => ({
+            value: n,
+            label: `${n}問`,
+            active: count === n,
+          })),
+          { value: maxCount, label: `全${matchingCount}問`, active: count >= matchingCount },
+        ]
+      : COUNTS.map((n) => ({ value: n, label: `${n}問`, active: count === n }));
 
   const startNow = () => {
-    const filter: { grade?: Grade; category?: CategoryId; difficulty?: 1 | 2 | 3 } = {};
-    if (grade !== "all") filter.grade = grade;
-    if (category !== "all") filter.category = category;
-    if (difficulty !== "all") filter.difficulty = difficulty;
-    const picked = buildPracticeSet(count, filter, {
+    const picked = buildPracticeSetFrom(pool, count, {
       priority,
       answerLog: getAnswerLog(),
       shuffleOptions: shuffleOpts,
@@ -95,7 +148,12 @@ function QuizPageInner() {
         questions={run}
         grade={runGrade}
         timeLimitSec={null}
-        title={resumed?.title ?? `${instant ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`}
+        title={
+          resumed?.title ??
+          (lesson
+            ? `${lesson.title} 関連演習（${run.length}問）`
+            : `${instant ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`)
+        }
         examId="quiz"
         recordResult={false}
         showSubjectBreakdown={new Set(run.map((q) => q.category)).size > 1}
@@ -124,6 +182,26 @@ function QuizPageInner() {
       <ResumeSessionCard className="mb-6" />
 
       <div className="space-y-6 p-5 sm:p-6 bg-panel rounded-2xl border border-line">
+        {lesson && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info/50 bg-info/10 px-4 py-3">
+            <p className="min-w-0 flex-1 basis-56 text-sm font-bold leading-relaxed text-ink [word-break:auto-phrase]">
+              <span className="text-info">対象講義：</span>
+              {lesson.title}（{lessonPool.length}問）
+              <span className="block text-xs font-normal text-muted">
+                {lesson.grade}級・第{lesson.order}講の関連問題だけを出題します
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={clearLesson}
+              aria-label="講義の絞り込みを解除"
+              className="min-h-11 min-w-11 px-4 rounded-lg border border-line bg-panel text-sm font-semibold text-ink hover:bg-raised"
+            >
+              解除
+            </button>
+          </div>
+        )}
+
         {/* Answer mode */}
         <div>
           <h3 className="text-sm font-semibold text-ink mb-3">解答モード</h3>
@@ -157,7 +235,10 @@ function QuizPageInner() {
               <button
                 key={g}
                 type="button"
-                onClick={() => setGrade(g)}
+                onClick={() => {
+                  if (g !== grade) clearLesson();
+                  setGrade(g);
+                }}
                 aria-pressed={grade === g}
               className={`${chipClass(grade === g)}`}
               >
@@ -173,7 +254,10 @@ function QuizPageInner() {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
-              onClick={() => setCategory("all")}
+              onClick={() => {
+                if (category !== "all") clearLesson();
+                setCategory("all");
+              }}
               aria-pressed={category === "all"}
               className={`${chipClass(category === "all")}`}
             >
@@ -183,7 +267,10 @@ function QuizPageInner() {
               <button
                 key={c.id}
                 type="button"
-                onClick={() => setCategory(c.id)}
+                onClick={() => {
+                  if (category !== c.id) clearLesson();
+                  setCategory(c.id);
+                }}
                 aria-pressed={category === c.id}
               className={`${chipClass(category === c.id)}`}
               >
@@ -242,15 +329,15 @@ function QuizPageInner() {
           <div>
             <h3 className="text-sm font-semibold text-ink mb-2.5">問題数</h3>
             <div className="grid grid-cols-4 gap-1.5">
-              {COUNTS.map((n) => (
+              {countOptions.map((o) => (
                 <button
-                  key={n}
+                  key={o.label}
                   type="button"
-                  onClick={() => setCount(n)}
-                  aria-pressed={count === n}
-              className={`${chipClass(count === n)}`}
+                  onClick={() => setCount(o.value)}
+                  aria-pressed={o.active}
+                  className={chipClass(o.active)}
                 >
-                  {n}問
+                  {o.label}
                 </button>
               ))}
             </div>

@@ -15,6 +15,7 @@ import {
   type CategoryId,
 } from "@/lib/lessons-data";
 import { getLessonSyllabusHint } from "@/lib/exam-syllabus";
+import { getQuestionCountForLesson } from "@/lib/lesson-question-map";
 
 export function generateStaticParams() {
   return getAllStaticParams();
@@ -39,6 +40,7 @@ export default async function LessonPage({ params }: PageProps) {
   const basePath = `/learn/${grade}/${category}`;
   const importance = lesson.importance ?? 2;
   const estMin = lesson.estimatedMinutes ?? Math.max(4, Math.ceil(lesson.sections.length * 1.2));
+  const relatedCount = getQuestionCountForLesson(lesson.id);
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
@@ -97,20 +99,28 @@ export default async function LessonPage({ params }: PageProps) {
         </section>
       )}
 
-      <div className="mt-8 p-4 rounded-xl bg-panel border border-line flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <p className="text-xs text-muted">
+      <div className="mt-8 p-4 rounded-xl bg-panel border border-line print:hidden">
+        <p className="mb-3 text-xs text-muted">
           この分野を問題バンクでさらに演習しよう
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {relatedCount > 0 && (
+            <Link
+              href={`/quiz?lesson=${lesson.id}`}
+              className="inline-flex min-h-11 w-full items-center justify-center px-4 py-2 rounded-lg bg-primary text-on-primary text-sm font-bold hover:bg-primary-hover"
+            >
+              この講の関連問題を解く（{relatedCount}問） →
+            </Link>
+          )}
           <Link
             href={`/quiz?grade=${grade}&category=${category}`}
-            className="px-3.5 py-2 rounded-lg bg-primary text-on-primary text-sm font-bold hover:bg-primary-hover"
+            className="inline-flex min-h-11 flex-1 items-center justify-center px-3.5 py-2 rounded-lg border border-line text-ink text-sm font-semibold hover:bg-raised"
           >
-            この科目のクイズに挑戦 →
+            この科目のクイズに挑戦
           </Link>
           <Link
             href="/exam"
-            className="px-3.5 py-2 rounded-lg border border-line text-ink text-sm font-semibold hover:bg-raised"
+            className="inline-flex min-h-11 items-center justify-center px-3.5 py-2 rounded-lg border border-line text-ink text-sm font-semibold hover:bg-raised"
           >
             本番模試へ
           </Link>

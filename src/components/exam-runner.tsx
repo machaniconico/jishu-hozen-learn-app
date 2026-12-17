@@ -29,6 +29,7 @@ import {
 import { hasSessionWork, optionOrderOf, type SessionMode } from "@/lib/exam-runtime";
 import { notifyProgressChange, useContextBar } from "@/lib/client-state";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RelatedLessonLink } from "@/components/related-lesson-link";
 import {
   AlertIcon,
   CategoryIcon,
@@ -793,6 +794,7 @@ export function ExamRunner({
             </p>
             <p className="text-sm font-bold text-info mb-1">解説</p>
             <p className="text-base text-ink leading-relaxed">{q.explanation}</p>
+            <RelatedLessonLink q={q} newTab />
           </div>
         )}
       </div>
@@ -1168,7 +1170,7 @@ function ExamResultView({
                 key={`${q.id}-${i}`}
                 className={`rounded-xl border bg-panel p-4 ${ok ? "border-line" : user === null ? "border-caution/60" : "border-danger/60"}`}
               >
-                <div className="flex items-start justify-between gap-2 mb-2">
+                <div className="mb-2">
                   <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                     <span className="tabular-nums">Q{i + 1}</span>
                     <CategoryLabel id={q.category} />
@@ -1176,9 +1178,6 @@ function ExamResultView({
                     <span>{"★".repeat(q.difficulty)}</span>
                     {flags[i] && <span className="text-primary font-bold">⚑ 見直し</span>}
                   </p>
-                  <Link href={`/learn/${q.grade}/${q.category}`} className="text-xs text-info hover:underline shrink-0">
-                    関連テキスト →
-                  </Link>
                 </div>
                 <p className="text-base text-ink leading-relaxed mb-3 whitespace-pre-wrap">{q.question}</p>
                 <div className="space-y-1.5 mb-3">
@@ -1203,6 +1202,7 @@ function ExamResultView({
                   <span className="font-bold text-info">解説：</span>
                   {q.explanation}
                 </p>
+                <RelatedLessonLink q={q} />
               </div>
             );
           })}

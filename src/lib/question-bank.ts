@@ -161,7 +161,16 @@ export function buildPracticeSet(
   filter?: BankFilter,
   options?: BuildOptions
 ): BankQuestion[] {
-  const pool = prioritizePool(getBankQuestions(filter), options?.priority, options?.answerLog);
+  return buildPracticeSetFrom(getBankQuestions(filter), count, options);
+}
+
+/** Practice set drawn from an explicit pool (e.g. one lesson's questions). */
+export function buildPracticeSetFrom(
+  source: BankQuestion[],
+  count: number,
+  options?: BuildOptions
+): BankQuestion[] {
+  const pool = prioritizePool(source, options?.priority, options?.answerLog);
   const picked = pool.slice(0, count);
   return options?.shuffleOptions ? picked.map(shuffleQuestionOptions) : picked;
 }

@@ -23,6 +23,10 @@ export function useResumeParam(
     if (session && questions) resume(session, questions);
     // 終了後にもう一度「再開」を押せるようにパラメータを外す。
     // 直接読み込み直後の router.replace は反映されないため history API を使う（useSearchParams と同期する）
-    window.history.replaceState(null, "", pathname);
+    // resume だけを外し、lesson / grade / category など他のクエリは保持する
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.delete("resume");
+    const qs = nextParams.toString();
+    window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
   }, [searchParams, mode, pathname]);
 }
