@@ -14,6 +14,13 @@ import {
   getCategoryCompletionCount,
   getPastExamScore,
   resetAllProgress,
+  getProgressStatus,
+  getRawProgress,
+  exportProgressJson,
+  importProgressJson,
+  type ProgressStatus,
+  type ImportFailureReason,
+  type SaveFailureReason,
   getExamResults,
   getBestExamPercent,
   getExamDate,
@@ -23,9 +30,42 @@ import {
   getTotalStudyDays,
   getCategoryAccuracy,
 } from "@/lib/progress";
-import { EXAM_SETS } from "@/lib/past-exam-data";
+import { OFFICIAL_EXAMS } from "@/lib/past-exam-data";
 import { QUESTION_CATEGORY_MAP, getBankStats } from "@/lib/question-bank";
 import { PASS_LINE, type ExamResult } from "@/lib/exam-types";
+
+const messages: Record<ImportFailureReason | SaveFailureReason, string> = {
+  unavailable: "ブラウザの保存領域を利用できません。サイトの保存設定を確認してください。",
+  corrupt: "保存データが破損しています。上書きを防ぐため進捗の保存を停止しています。",
+  "unsupported-version": "このバージョンでは扱えない形式のデータです。",
+  "invalid-argument": "実在する受験日を入力してください。",
+  "too-large": "ファイルが上限の200万文字を超えています。",
+  "invalid-json": "JSONを読み取れません。ファイルの内容を確認してください。",
+  "invalid-shape": "学習進捗のデータ形式が正しくありません。",
+  quota: "保存容量が不足しています。空き容量を確保してから再度お試しください。",
+  "write-failed": "保存領域を更新できませんでした。ブラウザの設定を確認してください。",
+};
+
+function downloadJson(json: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function restore(file: File) {
+  if (!confirm("現在の学習進捗をすべて選択したファイルの内容に置き換えます。復元しますか？")) return;
+  try {
+    const result = importProgressJson(await file.text());
+    if (!result.ok) return alert(messages[result.reason]);
+    alert("学習進捗を復元しました。");
+    window.location.reload();
+  } catch {
+    alert("ファイルを読み込めませんでした。");
+  }
+}
 
 interface CategoryStats {
   grade: Grade;
@@ -47,9 +87,12 @@ export default function DashboardPage() {
   const [daysLeft, setDaysLeft] = useState<number | null>(null);
   const [streak, setStreak] = useState(0);
   const [totalDays, setTotalDays] = useState(0);
+  const [status, setStatus] = useState<ProgressStatus | null>(null);
+  const protectedData = status === "corrupt" || status === "unsupported-version";
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    setStatus(getProgressStatus());
     const newStats: CategoryStats[] = [];
     for (const grade of ["2", "1"] as Grade[]) {
       for (const c of CATEGORIES) {
@@ -63,7 +106,7 @@ export default function DashboardPage() {
     setStats(newStats);
 
     const es: Record<string, { score: number; total: number; date: string } | null> = {};
-    for (const exam of EXAM_SETS) es[exam.id] = getPastExamScore(exam.id);
+    for (const exam of OFFICIAL_EXAMS) es[exam.id] = getPastExamScore(exam.id);
     setExamScores(es);
 
     setResults(getExamResults());
@@ -78,7 +121,11 @@ export default function DashboardPage() {
   const refresh = () => setRefreshKey((k) => k + 1);
 
   const onSetDate = (v: string) => {
-    setExamDate(v || null);
+    const result = setExamDate(v || null);
+    if (!result.ok) {
+      refresh();
+      return alert(messages[result.reason]);
+    }
     setExamDateState(v);
     setDaysLeft(getDaysUntilExam());
   };
@@ -94,10 +141,25 @@ export default function DashboardPage() {
   const overallPercent = allLessonsCount > 0 ? Math.round((allCompleted / allLessonsCount) * 100) : 0;
 
   const reset = () => {
-    if (confirm("すべての学習進捗（レッスン・模試・解答履歴・学習日・受験日）を削除しますか？取り消せません。")) {
-      resetAllProgress();
+    if (confirm("すべての学習進捗とブラウザ内のバックアップを削除しますか？取り消せません。")) {
+      const result = resetAllProgress();
+      if (!result.ok) alert(messages[result.reason]);
       refresh();
     }
+  };
+
+  const exportData = () => {
+    if (protectedData) {
+      const raw = getRawProgress();
+      if (raw === null) return alert("保存データを取得できませんでした。");
+      return downloadJson(raw, "jishu-hozen-progress-raw.json");
+    }
+    const result = exportProgressJson();
+    if (!result.ok) {
+      refresh();
+      return alert(messages[result.reason]);
+    }
+    downloadJson(result.json, result.filename);
   };
 
   const bankStats = getBankStats();
@@ -109,10 +171,35 @@ export default function DashboardPage() {
       <div className="flex items-start justify-between mb-8 flex-wrap gap-3">
         <div>
           <h1 className="text-3xl font-extrabold text-amber-400 mb-2">学習ダッシュボード</h1>
-          <p className="text-gray-400 text-sm">進捗はブラウザ（localStorage）に自動保存されます。</p>
+          <p className="text-gray-400 text-sm">学習進捗の保存先はこのブラウザです。</p>
         </div>
-        <button onClick={reset} className="text-xs text-red-400 hover:text-red-300 underline">進捗をリセット</button>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <button onClick={exportData} className="rounded-lg bg-gray-900 border border-gray-800 px-3 py-2 text-amber-400">
+            {protectedData ? "生データを書き出す" : "進捗を書き出す"}
+          </button>
+          <label className="cursor-pointer rounded-lg bg-gray-900 border border-gray-800 px-3 py-2 text-amber-400 focus-within:ring-2">
+            JSONから復元
+            <input
+              type="file"
+              accept=".json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void restore(file);
+              }}
+            />
+          </label>
+          <button onClick={reset} className="text-xs text-red-400 hover:text-red-300 underline">進捗をリセット</button>
+        </div>
       </div>
+
+      {(protectedData || status === "unavailable") && (
+        <div role="alert" className="mb-6 rounded-xl border border-amber-500/30 bg-gray-900 p-4 text-sm text-amber-400">
+          {messages[status]}
+          {protectedData && " 現在の進捗は表示・更新できません。生データを書き出してから、復元またはリセットしてください。"}
+        </div>
+      )}
 
       {/* study plan + streak */}
       <section className="mb-8 grid sm:grid-cols-3 gap-4">
@@ -121,6 +208,7 @@ export default function DashboardPage() {
           <div className="flex items-center gap-4 flex-wrap">
             <input
               type="date"
+              disabled={protectedData || status === "unavailable"}
               value={examDate}
               onChange={(e) => onSetDate(e.target.value)}
               className="bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100"
@@ -186,7 +274,7 @@ export default function DashboardPage() {
                 <span className="absolute -top-4 right-0 text-[10px] text-amber-500/70">合格ライン {PASS_LINE}%</span>
               </div>
               {recentResults.map((r, i) => (
-                <div key={i} className="flex-1 flex flex-col items-center justify-end relative" title={`${new Date(r.date).toLocaleDateString("ja-JP")} ${r.grade}級 ${r.percent}%`}>
+                <div key={i} className="flex-1 flex flex-col items-center justify-end relative" title={`${new Date(r.date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })} ${r.grade}級 ${r.percent}%`}>
                   <span className="text-[10px] text-gray-500 mb-0.5">{r.percent}</span>
                   <div
                     className={`w-full rounded-t transition-all ${r.passed ? "bg-green-500/70" : r.grade === "1" ? "bg-red-500/60" : "bg-amber-500/60"}`}
@@ -196,9 +284,9 @@ export default function DashboardPage() {
               ))}
             </div>
             <div className="flex justify-between mt-2 text-[10px] text-gray-600">
-              <span>{new Date(recentResults[0].date).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })}</span>
+              <span>{new Date(recentResults[0].date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" })}</span>
               <span>直近 {recentResults.length} 回（全{results.length}回）</span>
-              <span>{new Date(recentResults[recentResults.length - 1].date).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })}</span>
+              <span>{new Date(recentResults[recentResults.length - 1].date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" })}</span>
             </div>
           </>
         )}
@@ -258,7 +346,7 @@ export default function DashboardPage() {
       <section className="mb-4">
         <h2 className="text-lg font-bold text-gray-100 mb-4">固定セットの模擬試験</h2>
         <div className="grid md:grid-cols-2 gap-4">
-          {EXAM_SETS.map((exam) => {
+          {OFFICIAL_EXAMS.map((exam) => {
             const r = examScores[exam.id];
             return (
               <div key={exam.id} className="p-5 rounded-xl bg-gray-900 border border-gray-800">
@@ -269,7 +357,7 @@ export default function DashboardPage() {
                       {r.score} / {r.total}{" "}
                       <span className="text-sm text-gray-400 font-normal">（{Math.round((r.score / r.total) * 100)}%）</span>
                     </p>
-                    <p className="text-xs text-gray-500 mt-1">最終: {new Date(r.date).toLocaleDateString("ja-JP")}</p>
+                    <p className="text-xs text-gray-500 mt-1">最終: {new Date(r.date).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })}</p>
                   </>
                 ) : (
                   <p className="text-sm text-gray-500">未受験</p>
