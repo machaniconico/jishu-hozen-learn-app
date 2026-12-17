@@ -11,11 +11,13 @@ import { CategoryIcon, TagIcon } from "@/components/icons";
 import { RelatedLessonLink } from "@/components/related-lesson-link";
 import type { ExamSession } from "@/lib/exam-session";
 import { getDueQuestions } from "@/lib/exam-runtime";
+import { FLASHCARD_GRADE_MAP, filterDueByCategory, flashcardDueHref } from "@/lib/flashcard-data";
 import { chipClass } from "@/lib/ui";
 import { useOnTargetGradeChange } from "@/lib/client-state";
 import {
   getAnswerStat,
   getDailyReviewLimit,
+  getDueFlashcards,
   getTargetGrade,
   getWrongQuestionIds,
   type AnswerStat,
@@ -224,6 +226,13 @@ function ReviewPageInner() {
     categoryFilter === "all" ? undefined : categoryFilter
   ).length;
   const dailyLimit = getDailyReviewLimit();
+  const dueFlashcards = filterDueByCategory(
+    getDueFlashcards({
+      grade: gradeFilter === "all" ? undefined : gradeFilter,
+      cardGradeMap: FLASHCARD_GRADE_MAP,
+    }).queue,
+    categoryFilter
+  ).length;
 
   const byCat: Record<string, BankQuestion[]> = {};
   for (const q of filtered) {
@@ -276,7 +285,9 @@ function ReviewPageInner() {
           <TagIcon className="w-4 h-4 text-primary" />今日の点検（エフ取り）
         </h2>
         {dueCount === 0 ? (
-          <p className="text-sm text-muted">いま期限が来ている項目はありません。</p>
+          <p className="text-sm text-muted">
+            {dueFlashcards > 0 ? "問題の期限が来ている項目はありません。" : "いま期限が来ている項目はありません。"}
+          </p>
         ) : (
           <>
             <p className="text-sm text-muted mb-3">
@@ -299,6 +310,19 @@ function ReviewPageInner() {
               </button>
             </div>
           </>
+        )}
+        {dueFlashcards > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-4 py-2 text-sm">
+            <p className="text-ink tabular-nums">
+              暗記カードの期限到来：<span className="font-extrabold">{dueFlashcards}</span>枚
+            </p>
+            <Link
+              href={flashcardDueHref(gradeFilter, categoryFilter)}
+              className="inline-flex min-h-11 items-center font-semibold text-info hover:underline"
+            >
+              暗記カードで点検する →
+            </Link>
+          </div>
         )}
       </section>
 

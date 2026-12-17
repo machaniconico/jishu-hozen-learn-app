@@ -61,6 +61,8 @@ export interface UserProgress {
   targetGrade?: Grade;
   dailyReviewLimit?: DailyReviewLimit;
   reviewState?: Record<string, ReviewItemState>;
+  /** 暗記カード id ごとの間隔復習の状態（問題バンクの reviewState と同じ形式） */
+  flashcardState?: Record<string, ReviewItemState>;
   calcStats?: Record<string, AnswerStat>;
   /** 事例 id ごとの自己採点の履歴（古い順・直近 3 件） */
   practicalAttempts?: Record<string, PracticalAttempt[]>;
@@ -219,6 +221,8 @@ function validShape(p: Record<string, unknown>): boolean {
         && Array.isArray(entry.questionIds) && entry.questionIds.every((id) => typeof id === "string"))))
     && (p.reviewState === undefined || (isObject(p.reviewState)
       && Object.values(p.reviewState).every(validReviewItem)))
+    && (p.flashcardState === undefined || (isObject(p.flashcardState)
+      && Object.values(p.flashcardState).every(validReviewItem)))
     && (lessonNotes === undefined || (isObject(lessonNotes)
       && Object.values(lessonNotes).every((note) => typeof note === "string")));
 }
@@ -722,6 +726,100 @@ export function getDueReviewSummary({ grade, questionGradeMap, limit }: ReviewQu
 
 export function getDueReviewQueue(options?: ReviewQueueOptions): DueReviewItem[] {
   return getDueReviewSummary(options).queue;
+}
+
+// ---------------------------------------------------------------------------
+// 暗記カードのカード別習熟（問題バンクと同じ間隔復習ルール）
+// ---------------------------------------------------------------------------
+
+export interface FlashcardQueueOptions {
+  grade?: Grade;
+  /** カード id → 級。grade 指定時の絞り込みに使う（「共通」はどの級にも含める） */
+  cardGradeMap?: Record<string, Grade | "共通">;
+  limit?: number;
+}
+
+/**
+ * knew=false → 箱 0・翌日に再点検。
+ * knew=true  → 未登録なら「既知」として卒業扱いで登録（要復習には積まない）、復習中なら期限到来時だけ 1 段昇格、卒業済みは維持。
+ */
+export function recordFlashcardOutcome(cardId: string, knew: boolean): SaveResult {
+  return updateProgress((p) => {
+    if (!validId(cardId) || typeof knew !== "boolean") return "invalid-argument";
+    const today = jstDateKey();
+    touchStudyDay(p, today);
+    const state = p.flashcardState ?? {};
+    const previous = Object.hasOwn(state, cardId) ? state[cardId] : undefined;
+
+    if (!knew) {
+      const item: ReviewItemState = { box: 0, dueDate: addDays(today, 1), reason: "wrong" };
+      if (previous?.lastPromotedDate === today) item.lastPromotedDate = today;
+      // 計算プロパティ名なので "__proto__" のような id も自身のプロパティになる
+      p.flashcardState = { ...state, [cardId]: item };
+      return;
+    }
+    if (!previous) {
+      p.flashcardState = {
+        ...state,
+        [cardId]: { box: 4, dueDate: today, graduated: true, reason: "wrong", lastPromotedDate: today },
+      };
+      return;
+    }
+    if (previous.graduated || previous.lastPromotedDate === today) return;
+    if (reviewOverdueDays(previous, today, reviewIntervalCap(p.examDate, today)) < 0) return;
+    previous.lastPromotedDate = today;
+    if (previous.box === 4) {
+      previous.graduated = true;
+      return;
+    }
+    previous.box++;
+    previous.dueDate = addDays(today, REVIEW_INTERVALS[previous.box]);
+  });
+}
+
+export function getFlashcardState(): Record<string, ReviewItemState> {
+  return getProgress().flashcardState ?? {};
+}
+
+export function getDueFlashcards(
+  { grade, cardGradeMap, limit }: FlashcardQueueOptions = {}
+): { total: number; queue: DueReviewItem[] } {
+  const p = getProgress();
+  const today = jstDateKey();
+  const cap = reviewIntervalCap(p.examDate, today);
+  const queue: DueReviewItem[] = [];
+  for (const [id, item] of Object.entries(p.flashcardState ?? {})) {
+    if (item.graduated) continue;
+    // マップが渡されたら未知 ID（削除済みカード等）は級指定の有無にかかわらず除外し、/home・/review と /flashcards の件数を一致させる
+    if (cardGradeMap && !Object.hasOwn(cardGradeMap, id)) continue;
+    if (grade) {
+      const cardGrade = cardGradeMap ? cardGradeMap[id] : undefined;
+      if (cardGrade !== grade && cardGrade !== "共通") continue;
+    }
+    const overdueDays = reviewOverdueDays(item, today, cap);
+    if (overdueDays >= 0) queue.push({ id, box: item.box, dueDate: item.dueDate, reason: item.reason, overdueDays });
+  }
+  queue.sort((a, b) => b.overdueDays - a.overdueDays || a.box - b.box);
+  return { total: queue.length, queue: limit === undefined ? queue : queue.slice(0, Math.max(0, limit)) };
+}
+
+export function getFlashcardMasterySummary(cardIds: string[]) {
+  const p = getProgress();
+  const today = jstDateKey();
+  const cap = reviewIntervalCap(p.examDate, today);
+  const state = p.flashcardState ?? {};
+  const summary = { total: 0, mastered: 0, learning: 0, unseen: 0, due: 0 };
+  for (const id of cardIds) {
+    summary.total++;
+    const item = Object.hasOwn(state, id) ? state[id] : undefined;
+    if (!item) summary.unseen++;
+    else if (item.graduated) summary.mastered++;
+    else {
+      summary.learning++;
+      if (reviewOverdueDays(item, today, cap) >= 0) summary.due++;
+    }
+  }
+  return summary;
 }
 
 export function recordCalcAttempt(topicId: string, isCorrect: boolean): SaveResult {

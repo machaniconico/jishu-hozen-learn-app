@@ -16,12 +16,14 @@ import {
 } from "@/components/icons";
 import { notifyProgressChange, subscribeProgress } from "@/lib/client-state";
 import { getDueQuestions, loadResumableSession } from "@/lib/exam-runtime";
+import { FLASHCARD_GRADE_MAP, flashcardDueHref } from "@/lib/flashcard-data";
 import { ALL_LESSONS, CATEGORIES, getCategoryStorageId, type Grade, type Lesson } from "@/lib/lessons-data";
 import {
   getAnswerLog,
   getBookmarks,
   getDailyReviewLimit,
   getDaysUntilExam,
+  getDueFlashcards,
   getExamResults,
   getLastLesson,
   getStreak,
@@ -66,6 +68,10 @@ function readSnapshot() {
     nextLesson: resume ?? lessons.find((l) => !done.has(l.id)) ?? null,
     isResume: resume !== undefined,
     dueCount: getDueQuestions(target ?? undefined).length,
+    dueFlashcardCount: getDueFlashcards({
+      grade: target ?? undefined,
+      cardGradeMap: FLASHCARD_GRADE_MAP,
+    }).total,
     dailyLimit: getDailyReviewLimit(),
     daysLeft: getDaysUntilExam(),
     streak: getStreak(),
@@ -184,10 +190,16 @@ export function HomeToday(stats: Stats) {
         </h2>
         {snap.dueCount === 0 ? (
           <>
-            <p className="text-sm text-muted mb-3">いま期限が来ている項目はありません。</p>
-            <Link href={`/quiz?grade=${grade}`} className="inline-flex min-h-11 items-center text-sm text-info hover:underline">
-              一問一答で新しい問題に取り組む →
-            </Link>
+            <p className="text-sm text-muted mb-3">
+              {snap.dueFlashcardCount > 0
+                ? "問題の期限が来ている項目はありません。"
+                : "いま期限が来ている項目はありません。"}
+            </p>
+            {snap.dueFlashcardCount === 0 && (
+              <Link href={`/quiz?grade=${grade}`} className="inline-flex min-h-11 items-center text-sm text-info hover:underline">
+                一問一答で新しい問題に取り組む →
+              </Link>
+            )}
           </>
         ) : (
           <>
@@ -207,6 +219,15 @@ export function HomeToday(stats: Stats) {
               </Link>
             </div>
           </>
+        )}
+        {snap.dueFlashcardCount > 0 && (
+          <Link
+            href={flashcardDueHref(target ?? "all")}
+            className="mt-3 flex min-h-12 items-center justify-between gap-2 rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:border-primary hover:bg-raised tabular-nums"
+          >
+            <span>暗記カードの点検（{snap.dueFlashcardCount}枚）</span>
+            <span aria-hidden="true">→</span>
+          </Link>
         )}
       </section>
 
