@@ -76,12 +76,12 @@ export default async function GradeHubPage({ params }: PageProps) {
         </div>
 
         <h1 className="text-3xl sm:text-4xl font-extrabold text-gray-100 mb-3">
-          自主保全士 {grade}級 完全合格テキスト＆問題集
+          自主保全士 {grade}級 検定対策テキスト＆問題集
         </h1>
         <p className="text-sm text-gray-300 leading-relaxed max-w-3xl mb-6">
           {isG2
-            ? "TPM・5S・安全衛生・7大ロス・OEE計算・自主保全7ステップ・なぜなぜ分析・QC七つ道具・機械要素・油空圧・電気・計測＆図面まで、2級合格に必要な全知識を体系的に収録。"
-            : "TPM8本柱・リスクアセスメント・16大ロス・TEEP・MTBF/MTTR・ライン編成効率・ステップ展開と診断・PM分析・新QC七つ道具・FMEA/FTA・設備診断・PLC・電動機とLOTOまで完全網羅。"}
+            ? "TPM・5S・安全衛生・7大ロス・OEE計算・自主保全7ステップ・なぜなぜ分析・QC七つ道具・機械要素・油空圧・電気・計測＆図面まで、2級の試験範囲を体系的に学べます。"
+            : "TPM8本柱・リスクアセスメント・16大ロス・TEEP・MTBF/MTTR・ライン編成効率・ステップ展開と診断・PM分析・新QC七つ道具・FMEA/FTA・設備診断・PLC・電動機とLOTOまで学べます。"}
         </p>
 
         {/* Stats strip */}
@@ -96,7 +96,7 @@ export default async function GradeHubPage({ params }: PageProps) {
           </div>
           <div className="rounded-xl bg-gray-950/60 border border-gray-800 p-3 text-center">
             <p className="text-xl font-extrabold text-amber-400">3回分</p>
-            <p className="text-[11px] text-gray-400">50問 予想模試（150問）</p>
+            <p className="text-[11px] text-gray-400">50問 オリジナル模試（非公式）</p>
           </div>
           <div className="rounded-xl bg-gray-950/60 border border-gray-800 p-3 text-center">
             <p className="text-xl font-extrabold text-amber-400">{terms.length}語</p>
@@ -120,7 +120,7 @@ export default async function GradeHubPage({ params }: PageProps) {
             href={`/exam?grade=${grade}&tab=official`}
             className="px-5 py-3 rounded-xl font-bold text-sm bg-amber-500 hover:bg-amber-400 text-gray-950 transition-colors"
           >
-            📘 {grade}級 予想模試（第1〜3回）
+            📘 {grade}級 オリジナル予想模試（第1〜3回）
           </Link>
           <Link
             href={`/quiz?grade=${grade}`}

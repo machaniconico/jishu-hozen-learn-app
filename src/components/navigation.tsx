@@ -154,7 +154,7 @@ export function Navigation() {
           <Link href="/" className="flex items-center gap-2 font-bold text-lg shrink-0">
             <span className="text-2xl">🔧</span>
             <span className="text-amber-400">自主保全士</span>
-            <span className="text-gray-500 text-sm font-medium">完全合格テキスト</span>
+            <span className="hidden sm:inline text-gray-500 text-sm font-medium">検定対策テキスト</span>
           </Link>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -191,7 +191,7 @@ export function Navigation() {
           </div>
         </div>
 
-        <nav className="hidden md:flex flex-wrap items-center gap-0.5 pb-2">
+        <nav className="hidden md:flex flex-wrap items-center gap-0.5 pb-1">
           {TOP_ITEMS.map((item) => (
             <Link
               key={item.href}

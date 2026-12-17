@@ -26,8 +26,8 @@ const features = [
   },
   {
     icon: "📘",
-    title: "予想模擬試験（全6回）",
-    description: "書籍巻末と同等の固定セット。2級・1級それぞれ第1〜3回（各50問・5科目×10問・重複ゼロ計300問）。",
+    title: "オリジナル予想模試（全6回）",
+    description: "試験範囲準拠のオリジナル問題（非公式）による固定セット。2級・1級それぞれ第1〜3回（各50問・5科目×10問・重複ゼロ計300問）。",
     href: "/past-exam",
   },
   {
@@ -57,7 +57,7 @@ const features = [
   {
     icon: "📋",
     title: "直前チートシート（印刷対応）",
-    description: "全公式・重要数値・7ステップ・保全方式の対比を1枚に凝縮。PDF印刷して試験会場に持ち込めます。",
+    description: "全公式・重要数値・7ステップ・保全方式の対比を1枚に凝縮。印刷やPDF保存をして、直前の見直しに使えます。",
     href: "/cheatsheet",
   },
 ];
@@ -87,7 +87,7 @@ const roadmap = [
   {
     step: "STEP 4",
     title: "予想模試6回＆本番模試",
-    desc: "50問予想模試・100問120分模試で時間配分と各科目50%足切り突破を確認して合格！",
+    desc: "50問予想模試・100問120分模試で、時間配分と各科目50%の足切りラインを確認。",
     href: "/exam",
     cta: "本番模試を受ける",
   },
@@ -102,7 +102,7 @@ export default function HomePage() {
   const specs = [
     { value: `${lessonCount}講`, label: "図解テキスト" },
     { value: `${bankStats.total}問`, label: "解説付き問題バンク" },
-    { value: "6回分", label: "50問 予想模試" },
+    { value: "6回分", label: "50問 オリジナル模試" },
     { value: "18種", label: "専用SVG図解" },
     { value: `${PRACTICAL_CASES.length}事例`, label: "実技記述対策" },
     { value: `${FLASHCARDS.length}語`, label: "重要用語・暗記カード" },
@@ -116,7 +116,7 @@ export default function HomePage() {
         <div className="relative max-w-5xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/35 rounded-full px-4 py-1.5 text-xs sm:text-sm text-amber-400 font-semibold mb-6">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            JIPM 自主保全士検定 1級・2級 完全対応 · 無料・登録不要
+            自主保全士検定 1級・2級 対策（非公式）· 無料・登録不要
           </div>
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight mb-5 leading-tight">
             <span className="bg-gradient-to-r from-amber-400 to-orange-400 bg-clip-text text-transparent">
@@ -124,13 +124,13 @@ export default function HomePage() {
             </span>
             <br />
             <span className="text-gray-100 text-3xl sm:text-4xl lg:text-5xl">
-              完全合格テキスト＆問題集
+              検定対策テキスト＆問題集
             </span>
           </h1>
           <p className="text-base sm:text-lg text-gray-400 max-w-2xl mx-auto mb-8 leading-relaxed">
-            図解テキスト・赤シート暗記・{bankStats.total}問の解説付き問題バンク・予想模試6回分・
+            図解テキスト・赤シート暗記・{bankStats.total}問の解説付き問題バンク・オリジナル予想模試6回分・
             <br className="hidden sm:block" />
-            計算ドリル・実技記述対策まで、合格に必要なすべてを1冊のデジタル書籍に凝縮。
+            計算ドリル・実技記述対策まで、試験範囲の5科目をまとめて学べます。
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center mb-10">
             <Link
@@ -200,7 +200,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <p className="text-gray-400 text-sm leading-relaxed">
-                  設備の日常点検、5S、安全衛生、7大ロス・OEE計算、計測器・図面、基本的な機械要素・油空圧まで完全網羅。
+                  設備の日常点検、5S、安全衛生、7大ロス・OEE計算、計測器・図面、基本的な機械要素・油空圧まで学べます。
                 </p>
               </div>
               <div className="px-6 pb-4 flex-1">
@@ -253,7 +253,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <p className="text-gray-400 text-sm leading-relaxed">
-                  TPM8本柱・リスクアセスメント・16大ロス・MTBF/MTTR・PM分析・新QC七つ道具・設備診断・PLC制御まで徹底解説。
+                  TPM8本柱・リスクアセスメント・16大ロス・MTBF/MTTR・PM分析・新QC七つ道具・設備診断・PLC制御まで解説。
                 </p>
               </div>
               <div className="px-6 pb-4 flex-1">
@@ -298,8 +298,8 @@ export default function HomePage() {
       <section className="py-12 px-4 sm:px-6 lg:px-8 border-t border-gray-900">
         <div className="max-w-6xl mx-auto">
           <div className="text-center mb-10">
-            <h2 className="text-3xl font-bold text-gray-100 mb-3">合格までの4ステップ学習法</h2>
-            <p className="text-gray-400 text-sm">この順番で進めるだけで、学科も実技も一発合格レベルへ</p>
+            <h2 className="text-3xl font-bold text-gray-100 mb-3">4ステップ学習法</h2>
+            <p className="text-gray-400 text-sm">この順番で、学科と実技の対策を段階的に進められます</p>
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {roadmap.map((r) => (
@@ -324,7 +324,7 @@ export default function HomePage() {
       <section className="py-12 px-4 sm:px-6 lg:px-8 border-t border-gray-900">
         <div className="max-w-6xl mx-auto">
           <div className="text-center mb-10">
-            <h2 className="text-3xl font-bold text-gray-100 mb-3">試験範囲 5科目を完全網羅</h2>
+            <h2 className="text-3xl font-bold text-gray-100 mb-3">試験範囲の5科目</h2>
             <p className="text-gray-400 text-sm">各科目から2級・1級のテキストへ直接ジャンプできます</p>
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -362,8 +362,8 @@ export default function HomePage() {
       <section className="py-12 px-4 sm:px-6 lg:px-8 border-t border-gray-900">
         <div className="max-w-6xl mx-auto">
           <div className="text-center mb-10">
-            <h2 className="text-3xl font-bold text-gray-100 mb-3">合格を狙う9つの学習ツール</h2>
-            <p className="text-gray-400 text-sm">紙の参考書を超えるインタラクティブ機能で、効率よく実力アップ</p>
+            <h2 className="text-3xl font-bold text-gray-100 mb-3">9つの学習ツール</h2>
+            <p className="text-gray-400 text-sm">インタラクティブ機能で繰り返し学習できます</p>
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {features.map((f) => (
@@ -385,7 +385,7 @@ export default function HomePage() {
       <section className="py-16 px-4 sm:px-6 lg:px-8">
         <div className="max-w-2xl mx-auto text-center">
           <div className="bg-gradient-to-br from-amber-500/10 to-orange-600/10 border border-amber-500/30 rounded-2xl p-8">
-            <h2 className="text-2xl font-bold text-gray-100 mb-3">さあ、合格へ一歩踏み出そう</h2>
+            <h2 className="text-2xl font-bold text-gray-100 mb-3">さあ、学習を始めましょう</h2>
             <p className="text-gray-400 mb-6 text-sm">
               学習進捗・付箋・メモ・模試履歴はすべて自動保存。いつでも「続きから」再開できます。
             </p>
@@ -400,7 +400,7 @@ export default function HomePage() {
                 href="/past-exam"
                 className="inline-flex items-center gap-2 bg-gray-800 hover:bg-gray-700 text-gray-100 font-semibold px-6 py-3 rounded-xl text-base border border-gray-700 transition-colors"
               >
-                予想模試（全6回）に挑戦
+                オリジナル予想模試（全6回）に挑戦
               </Link>
             </div>
           </div>

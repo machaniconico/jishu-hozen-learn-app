@@ -3,6 +3,15 @@
 :root {
   --background: #030712;
   --foreground: #f3f4f6;
+  --focus-ring: #fbbf24;
+  /* アプリヘッダーの高さ（sticky 要素の起点） */
+  --header-h: 3.5rem;
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --header-h: 5.5rem;
+  }
 }
 
 @theme inline {
@@ -13,13 +22,36 @@
 }
 
 html.dark {
+  color-scheme: dark;
   --background: #030712;
   --foreground: #f3f4f6;
 }
 
+/*
+ * Light mode — paper-like book aesthetic with high contrast.
+ * Tailwind の色ユーティリティは CSS 変数を参照するので、グレー階調は変数ごと反転する。
+ * これで bg-gray-900/90・via-gray-950・border-gray-600 などの派生クラスも追従する。
+ */
 html.light {
+  color-scheme: light;
   --background: #fafaf7;
   --foreground: #1c1917;
+  --focus-ring: #b45309;
+
+  --color-gray-100: #111827;
+  --color-gray-200: #1f2937;
+  --color-gray-300: #374151;
+  --color-gray-400: #4b5563;
+  --color-gray-500: #5b6472;
+  --color-gray-600: #6b7280;
+  --color-gray-700: #d6d3d1;
+  --color-gray-800: #efeeeb;
+  --color-gray-900: #ffffff;
+  --color-gray-950: #fafaf7;
+
+  /* 背景の淡いグラデーション専用の濃色 */
+  --color-amber-950: #fde68a;
+  --color-orange-950: #fed7aa;
 }
 
 html.light body {
@@ -27,54 +59,161 @@ html.light body {
   color: #1c1917;
 }
 
-/* Light mode — paper-like book aesthetic with high contrast */
-html.light .bg-gray-950 { background-color: #fafaf7; }
-html.light .bg-gray-950\/95 { background-color: rgba(250, 250, 247, 0.96); }
-html.light .bg-gray-950\/60 { background-color: rgba(245, 245, 240, 0.9); }
-html.light .bg-gray-950\/50 { background-color: rgba(245, 245, 240, 0.7); }
-html.light .bg-gray-900 { background-color: #ffffff; }
-html.light .bg-gray-900\/95 { background-color: rgba(255, 255, 255, 0.96); }
-html.light .bg-gray-900\/80 { background-color: rgba(255, 255, 255, 0.92); }
-html.light .bg-gray-900\/60 { background-color: rgba(255, 255, 255, 0.95); }
-html.light .bg-gray-800 { background-color: #f3f4f6; }
-html.light .bg-gray-800\/60 { background-color: #f5f5f4; }
-html.light .bg-gray-800\/50 { background-color: #f5f5f4; }
-html.light .bg-gray-700 { background-color: #e5e7eb; }
+/*
+ * アクセント色ボタン上の濃色文字は、テーマに関係なく濃色のまま。
+ * color ではなく変数を固定するので disabled:text-* は引き続き効く。
+ */
+html .text-gray-950 {
+  --color-gray-950: #030712;
+}
 
-html.light .text-gray-100 { color: #111827; }
-html.light .text-gray-200 { color: #1f2937; }
-html.light .text-gray-300 { color: #374151; }
-html.light .text-gray-400 { color: #4b5563; }
-html.light .text-gray-500 { color: #6b7280; }
-html.light .text-gray-600 { color: #6b7280; }
+/* カードの枠線は面の色より一段濃くする（hover:border-* が勝てる詳細度） */
+@layer utilities {
+  :where(html.light) .border-gray-800,
+  :where(html.light) .border-gray-900 {
+    border-color: #e2e0dc;
+  }
+}
 
-/* Readable accents on paper-white background */
-html.light .text-amber-400 { color: #b45309; }
+html.light .hover\:bg-gray-800:hover { background-color: #e2e0dc; }
+html.light .hover\:bg-gray-700:hover,
+html.light .hover\:bg-gray-600:hover { background-color: #c9c5c1; }
+
+/* Readable accents on paper-white background（色の意味はダークと同じ） */
+html.light :is(.text-amber-400, .text-amber-400\/90, .text-amber-400\/80, .text-amber-400\/70,
+  .text-amber-500, .text-amber-500\/70, .text-amber-500\/60) { color: #b45309; }
 html.light .text-amber-300 { color: #92400e; }
-html.light .text-amber-200 { color: #78350f; }
-html.light .text-amber-100 { color: #78350f; }
-html.light .text-green-400 { color: #15803d; }
+html.light :is(.text-amber-200, .text-amber-100) { color: #78350f; }
+html.light :is(.text-green-400, .text-green-500) { color: #15803d; }
 html.light .text-green-300 { color: #166534; }
-html.light .text-red-400 { color: #b91c1c; }
+html.light :is(.text-red-400, .text-red-500) { color: #b91c1c; }
 html.light .text-red-300 { color: #991b1b; }
 html.light .text-blue-400 { color: #1d4ed8; }
 html.light .text-blue-300 { color: #1e40af; }
 html.light .text-emerald-400 { color: #047857; }
-html.light .text-orange-400 { color: #c2410c; }
+html.light :is(.text-orange-400, .text-orange-300) { color: #c2410c; }
+html.light .text-yellow-400 { color: #a16207; }
 html.light .text-purple-400 { color: #7e22ce; }
 html.light .text-cyan-400 { color: #0e7490; }
 
-html.light .border-gray-900 { border-color: #e5e7eb; }
-html.light .border-gray-800 { border-color: #e5e7eb; }
-html.light .border-gray-700 { border-color: #d6d3d1; }
+html.light :is(.hover\:text-amber-300, .hover\:text-amber-400):hover { color: #92400e; }
+html.light .hover\:text-red-300:hover { color: #991b1b; }
+html.light .group:hover .group-hover\:text-amber-300 { color: #92400e; }
 
-html.light .hover\:bg-gray-800:hover { background-color: #e7e5e4; }
-html.light .hover\:bg-gray-700:hover { background-color: #d6d3d1; }
+/* グラデーション文字（見出し） */
+html.light .bg-clip-text {
+  --color-amber-400: #b45309;
+  --color-orange-400: #c2410c;
+}
 
 body {
   font-family: var(--font-sans), "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, -apple-system, sans-serif;
   text-rendering: optimizeLegibility;
 }
+
+/* キーボード操作時のフォーカスリング */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 目次ジャンプ先がヘッダー＋学習ツールバーに隠れないようにする */
+section[id^="sec-"] {
+  scroll-margin-top: calc(var(--header-h) + 5rem);
+}
+
+/* 図解（SVG）の配色。fill / stroke 属性の固定色をテーマ変数へ読み替える */
+.lesson-diagram {
+  --dg-surface: #0b1120;
+  --dg-panel: #111827;
+  --dg-box: #1f2937;
+  --dg-ink: #f3f4f6;
+  --dg-ink-2: #e5e7eb;
+  --dg-ink-3: #d1d5db;
+  --dg-muted: #9ca3af;
+  --dg-amber: #fbbf24;
+  --dg-amber-soft: #fcd34d;
+  --dg-red: #fca5a5;
+  --dg-blue: #93c5fd;
+  --dg-green: #6ee7b7;
+  --dg-emerald: #34d399;
+  --dg-orange: #fdba74;
+  --dg-orange-2: #fb923c;
+  --dg-purple: #d8b4fe;
+  --dg-bar-1: #374151;
+  --dg-bar-2: #1e3a8a;
+  --dg-bar-3: #065f46;
+  --dg-bar-4: #92400e;
+  --dg-bar-5: #b45309;
+  --dg-t-amber: #f59e0b;
+  --dg-t-orange: #f97316;
+  --dg-t-orange-2: #ea580c;
+  --dg-t-green: #10b981;
+  --dg-t-blue: #3b82f6;
+  --dg-t-red: #ef4444;
+  --dg-t-purple: #a855f7;
+  background-color: var(--dg-surface);
+}
+
+html.light .lesson-diagram {
+  --dg-surface: #ffffff;
+  --dg-panel: #ffffff;
+  --dg-box: #f3f4f6;
+  --dg-ink: #111827;
+  --dg-ink-2: #1f2937;
+  --dg-ink-3: #374151;
+  --dg-muted: #4b5563;
+  --dg-amber: #92400e;
+  --dg-amber-soft: #92400e;
+  --dg-red: #991b1b;
+  --dg-blue: #1e40af;
+  --dg-green: #065f46;
+  --dg-emerald: #065f46;
+  --dg-orange: #9a3412;
+  --dg-orange-2: #9a3412;
+  --dg-purple: #6b21a8;
+  --dg-bar-1: #d1d5db;
+  --dg-bar-2: #bfdbfe;
+  --dg-bar-3: #a7f3d0;
+  --dg-bar-4: #fde68a;
+  --dg-bar-5: #fed7aa;
+  --dg-t-amber: #b45309;
+  --dg-t-orange: #c2410c;
+  --dg-t-orange-2: #c2410c;
+  --dg-t-green: #047857;
+  --dg-t-blue: #1d4ed8;
+  --dg-t-red: #b91c1c;
+  --dg-t-purple: #7e22ce;
+}
+
+.lesson-diagram svg [fill="#111827"] { fill: var(--dg-panel); }
+.lesson-diagram svg [fill="#1f2937"] { fill: var(--dg-box); }
+.lesson-diagram svg :is([fill="#f3f4f6"], [fill="#f9fafb"]) { fill: var(--dg-ink); }
+.lesson-diagram svg [fill="#e5e7eb"] { fill: var(--dg-ink-2); }
+.lesson-diagram svg [stroke="#e5e7eb"] { stroke: var(--dg-ink-2); }
+.lesson-diagram svg [fill="#d1d5db"] { fill: var(--dg-ink-3); }
+.lesson-diagram svg text[fill="#9ca3af"] { fill: var(--dg-muted); }
+.lesson-diagram svg [fill="#fbbf24"] { fill: var(--dg-amber); }
+.lesson-diagram svg [fill="#fcd34d"] { fill: var(--dg-amber-soft); }
+.lesson-diagram svg [fill="#fca5a5"] { fill: var(--dg-red); }
+.lesson-diagram svg [fill="#93c5fd"] { fill: var(--dg-blue); }
+.lesson-diagram svg [fill="#6ee7b7"] { fill: var(--dg-green); }
+.lesson-diagram svg [fill="#34d399"] { fill: var(--dg-emerald); }
+.lesson-diagram svg [fill="#fdba74"] { fill: var(--dg-orange); }
+.lesson-diagram svg [fill="#fb923c"] { fill: var(--dg-orange-2); }
+.lesson-diagram svg [fill="#d8b4fe"] { fill: var(--dg-purple); }
+.lesson-diagram svg rect[fill="#374151"] { fill: var(--dg-bar-1); }
+.lesson-diagram svg rect[fill="#1e3a8a"] { fill: var(--dg-bar-2); }
+.lesson-diagram svg rect[fill="#065f46"] { fill: var(--dg-bar-3); }
+.lesson-diagram svg rect[fill="#92400e"] { fill: var(--dg-bar-4); }
+.lesson-diagram svg rect[fill="#b45309"] { fill: var(--dg-bar-5); }
+.lesson-diagram svg text[fill="#f59e0b"] { fill: var(--dg-t-amber); }
+.lesson-diagram svg text[fill="#f97316"] { fill: var(--dg-t-orange); }
+.lesson-diagram svg text[fill="#ea580c"] { fill: var(--dg-t-orange-2); }
+.lesson-diagram svg text[fill="#10b981"] { fill: var(--dg-t-green); }
+.lesson-diagram svg text[fill="#3b82f6"] { fill: var(--dg-t-blue); }
+.lesson-diagram svg text[fill="#ef4444"] { fill: var(--dg-t-red); }
+.lesson-diagram svg text[fill="#a855f7"] { fill: var(--dg-t-purple); }
 
 /* Red-sheet (memorization mask) mode */
 .red-sheet-term {
@@ -95,16 +234,89 @@ body {
   background-color: #ef4444;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Print optimization for book-like study handouts */
 @media print {
+  /* ダークテーマのままでも紙はライト配色で出す */
+  html.dark,
+  html.light {
+    color-scheme: light;
+    --color-gray-100: #111827;
+    --color-gray-200: #1f2937;
+    --color-gray-300: #1f2937;
+    --color-gray-400: #374151;
+    --color-gray-500: #4b5563;
+    --color-gray-600: #6b7280;
+    --color-gray-700: #d1d5db;
+    --color-gray-800: #e5e7eb;
+    --color-gray-900: #ffffff;
+    --color-gray-950: #ffffff;
+    --color-amber-100: #78350f;
+    --color-amber-200: #78350f;
+    --color-amber-300: #92400e;
+    --color-amber-400: #b45309;
+    --color-green-300: #166534;
+    --color-green-400: #15803d;
+    --color-red-300: #991b1b;
+    --color-red-400: #b91c1c;
+    --color-blue-300: #1e40af;
+    --color-blue-400: #1d4ed8;
+    --color-orange-300: #c2410c;
+    --color-orange-400: #c2410c;
+  }
+  html .lesson-diagram {
+    --dg-surface: #ffffff;
+    --dg-panel: #ffffff;
+    --dg-box: #f3f4f6;
+    --dg-ink: #111827;
+    --dg-ink-2: #1f2937;
+    --dg-ink-3: #374151;
+    --dg-muted: #4b5563;
+    --dg-amber: #92400e;
+    --dg-amber-soft: #92400e;
+    --dg-red: #991b1b;
+    --dg-blue: #1e40af;
+    --dg-green: #065f46;
+    --dg-emerald: #065f46;
+    --dg-orange: #9a3412;
+    --dg-orange-2: #9a3412;
+    --dg-purple: #6b21a8;
+    --dg-bar-1: #d1d5db;
+    --dg-bar-2: #bfdbfe;
+    --dg-bar-3: #a7f3d0;
+    --dg-bar-4: #fde68a;
+    --dg-bar-5: #fed7aa;
+    --dg-t-amber: #b45309;
+    --dg-t-orange: #c2410c;
+    --dg-t-orange-2: #c2410c;
+    --dg-t-green: #047857;
+    --dg-t-blue: #1d4ed8;
+    --dg-t-red: #b91c1c;
+    --dg-t-purple: #7e22ce;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   header,
   footer,
   .print\:hidden {
     display: none !important;
   }
+  html,
   body {
     background: #ffffff !important;
     color: #111827 !important;
+  }
+  body {
     font-size: 11pt;
     line-height: 1.65;
   }
@@ -113,18 +325,13 @@ body {
   .bg-gray-800,
   .bg-gray-800\/60 {
     background: #ffffff !important;
-    color: #111827 !important;
   }
-  .text-gray-100,
-  .text-gray-200,
-  .text-gray-300,
-  .text-gray-400 {
-    color: #111827 !important;
-  }
-  .border-gray-800,
-  .border-gray-700 {
-    border-color: #d1d5db !important;
-  }
+  /* 画面がライトでも print:text-gray-* は濃色のままにする */
+  .print\:text-gray-900 { color: #111827 !important; }
+  .print\:text-gray-700 { color: #374151 !important; }
+  .print\:text-gray-600 { color: #4b5563 !important; }
+  .print\:text-gray-500 { color: #6b7280 !important; }
+  .print\:border-gray-300 { border-color: #d1d5db !important; }
   section {
     break-inside: avoid;
   }

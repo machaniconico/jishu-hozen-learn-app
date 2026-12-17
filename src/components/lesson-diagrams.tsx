@@ -699,7 +699,7 @@ export function LessonDiagram({ id, caption }: { id: DiagramId; caption?: string
           図解：{meta.title}
         </span>
       </div>
-      <div className="rounded-xl bg-[#0b1120] border border-gray-800 p-3 sm:p-4 overflow-x-auto">
+      <div className="lesson-diagram rounded-xl border border-gray-800 p-3 sm:p-4 overflow-x-auto">
         {meta.render()}
       </div>
       {caption && (

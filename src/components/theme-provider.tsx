@@ -17,7 +17,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>("dark");
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return;
+    }
     if (stored === "light" || stored === "dark") {
       setTheme(stored);
       document.documentElement.classList.remove("dark", "light");
@@ -28,7 +33,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
-    localStorage.setItem(STORAGE_KEY, next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // 保存できなくても表示の切替は続ける
+    }
     document.documentElement.classList.remove("dark", "light");
     document.documentElement.classList.add(next);
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ExamRunner } from "@/components/exam-runner";
@@ -13,7 +13,8 @@ import {
 } from "@/lib/question-bank";
 import type { BankQuestion, ExamResult } from "@/lib/exam-types";
 import type { Grade } from "@/lib/lessons-data";
-import { getAnswerLog, getExamResults } from "@/lib/progress";
+import { getAnswerLog, getExamResults, savePastExamScore } from "@/lib/progress";
+import { OFFICIAL_EXAMS, officialExamId } from "@/lib/past-exam-data";
 
 const COUNTS = [20, 30, 50, 100] as const;
 
@@ -53,7 +54,11 @@ function ExamPageInner() {
     examId: string;
     grade: Grade;
     restartAction: () => void;
+    /** 予想模試のみ。完了時に固定セット別スコアを保存する */
+    officialId?: string;
   } | null>(null);
+  // 同じ問題構成でも「もう一度」で ExamRunner を作り直すための通し番号
+  const runSeq = useRef(0);
 
   const stats = getBankStats();
 
@@ -78,6 +83,7 @@ function ExamPageInner() {
     });
     const limit = paceLimitSec(paceId, questions.length);
     const pace = PACE.find((p) => p.id === paceId)!;
+    runSeq.current += 1;
     setRun({
       questions,
       limit,
@@ -92,11 +98,14 @@ function ExamPageInner() {
   const startOfficial = (g: Grade, setIndex: 1 | 2 | 3, timed: boolean) => {
     const raw = buildOfficialMockSet(g, setIndex);
     const questions = shuffleOpts ? raw.map(shuffleQuestionOptions) : raw;
+    const id = officialExamId(g, setIndex);
+    runSeq.current += 1;
     setRun({
       questions,
       limit: timed ? 3600 : null,
       title: `${g}級 予想模試 第${setIndex}回（50問・${timed ? "60分" : "時間無制限"}）`,
-      examId: `g${g}-official-${setIndex}`,
+      examId: id,
+      officialId: id,
       grade: g,
       restartAction: () => startOfficial(g, setIndex, timed),
     });
@@ -104,9 +113,10 @@ function ExamPageInner() {
   };
 
   if (run) {
+    const officialId = run.officialId;
     return (
       <ExamRunner
-        key={run.examId + run.questions.map((q) => q.id).join(",")}
+        key={`${run.examId}-${runSeq.current}`}
         questions={run.questions}
         grade={run.grade}
         timeLimitSec={run.limit}
@@ -120,6 +130,7 @@ function ExamPageInner() {
           window.scrollTo(0, 0);
         }}
         onRestart={run.restartAction}
+        onFinish={officialId ? (r) => savePastExamScore(officialId, r.correct, r.total) : undefined}
       />
     );
   }
@@ -131,7 +142,7 @@ function ExamPageInner() {
     <div className="max-w-3xl mx-auto px-4 py-10">
       <h1 className="text-3xl font-extrabold text-amber-400 mb-2">本番モード（模擬試験）</h1>
       <p className="text-gray-400 text-sm mb-1">
-        制限時間・見直しフラグ・科目別足切り判定（50%）・難易度別分析つき。本番同様の緊張感で合格力を測定できます。
+        制限時間・見直しフラグ・科目別足切り判定（50%）・難易度別分析つき。本番を想定した時間配分で理解度を確認できます。
       </p>
       <p className="text-gray-500 text-xs mb-6">
         収録問題バンク: 2級 {stats.byGrade["2"]}問 / 1級 {stats.byGrade["1"]}問（合計 {stats.total}問・全5科目各50問以上）
@@ -155,7 +166,7 @@ function ExamPageInner() {
             tab === "official" ? "bg-amber-500 text-gray-950" : "text-gray-400 hover:text-gray-200"
           }`}
         >
-          📘 公式形式 予想模試（全6回）
+          📘 オリジナル予想模試（全6回）
         </button>
       </div>
 
@@ -204,7 +215,7 @@ function ExamPageInner() {
               ))}
             </div>
             <p className="text-xs text-gray-500 mt-2">
-              5科目から均等に出題。本番の学科は約100問・120分が目安です（「100問」＋「本番想定」で完全シミュレーション）。
+              5科目から均等に出題。本番の学科は約100問・120分が目安です（「100問」＋「本番想定」で本番を想定した演習ができます）。
             </p>
           </div>
 
@@ -278,7 +289,7 @@ function ExamPageInner() {
       ) : (
         <div className="space-y-6">
           <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-gray-300 leading-relaxed">
-            書籍巻末の予想模試と同等の固定セットです。各回 <strong className="text-amber-300">50問（5科目 × 各10問）</strong> で構成され、第1〜3回のあいだで問題の重複はありません。全3回で150問を完全網羅できます。
+            試験範囲準拠のオリジナル予想模試（非公式）の固定セットです。各回 <strong className="text-amber-300">50問（5科目 × 各10問）</strong> で構成され、第1〜3回のあいだで問題の重複はありません。全3回で150問に取り組めます。
           </div>
 
           {(["2", "1"] as Grade[]).map((g) => (
@@ -287,8 +298,7 @@ function ExamPageInner() {
                 自主保全士 {g}級 予想模試（各50問・5科目均等）
               </h2>
               <div className="grid sm:grid-cols-3 gap-3">
-                {([1, 2, 3] as const).map((idx) => {
-                  const id = `g${g}-official-${idx}`;
+                {OFFICIAL_EXAMS.filter((exam) => exam.grade === g).map(({ id, setIndex: idx }) => {
                   const prev = getExamResults(g).filter((r) => r.examId === id);
                   const best = prev.length > 0 ? Math.max(...prev.map((r) => r.percent)) : null;
                   const everPassed = prev.some((r) => r.passed);
@@ -323,7 +333,7 @@ function ExamPageInner() {
                               : "bg-red-600 hover:bg-red-500 text-white"
                           }`}
                         >
-                          本番60分で受験 →
+                          60分で受験 →
                         </button>
                         <button
                           type="button"

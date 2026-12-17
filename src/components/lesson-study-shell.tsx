@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CategoryId, Grade, LessonSection } from "@/lib/lessons-data";
 import { LessonRenderer } from "@/components/lesson-renderer";
 import {
@@ -31,7 +31,8 @@ export function LessonStudyShell({
   const [redSheet, setRedSheet] = useState(false);
   const [bookmarked, setBookmarked] = useState(false);
   const [note, setNote] = useState("");
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<"saved" | "failed" | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showToc, setShowToc] = useState(false);
 
   useEffect(() => {
@@ -39,6 +40,14 @@ export function LessonStudyShell({
     setNote(getLessonNote(lessonId));
     recordLastLesson({ grade, category, lessonId, title });
   }, [lessonId, grade, category, title]);
+
+  // 章の移動・離脱時に表示タイマーを片付ける
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+      setSaveNotice(null);
+    };
+  }, [lessonId]);
 
   const headings = sections
     .map((s, idx) => ({ idx, heading: s.heading, type: s.type }))
@@ -50,16 +59,18 @@ export function LessonStudyShell({
 
   const handleNoteChange = (val: string) => {
     setNote(val);
-    saveLessonNote(lessonId, val);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1500);
+    const result = saveLessonNote(lessonId, val);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setSaveNotice(result.ok ? "saved" : "failed");
+    // 失敗表示は次に保存できるまで残す
+    if (result.ok) noticeTimer.current = setTimeout(() => setSaveNotice(null), 1500);
   };
 
   return (
     <div>
       {/* Sticky study toolbar */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-gray-900 border border-gray-800 print:hidden">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="sticky top-[var(--header-h)] z-30 mb-6 flex items-center justify-between gap-2 overflow-x-auto scrollbar-hide sm:flex-wrap p-3 rounded-xl bg-gray-900 border border-gray-800 shadow-lg shadow-black/10 print:hidden">
+        <div className="flex shrink-0 sm:shrink sm:flex-wrap items-center gap-2 whitespace-nowrap">
           <button
             type="button"
             onClick={() => setRedSheet((v) => !v)}
@@ -100,7 +111,7 @@ export function LessonStudyShell({
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 border border-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-700"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 border border-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-700"
         >
           <span>🖨️</span> 印刷 / PDF
         </button>
@@ -153,7 +164,10 @@ export function LessonStudyShell({
           <label htmlFor={`note-${lessonId}`} className="text-xs font-bold text-gray-300 flex items-center gap-1.5">
             <span>📝</span> マイ学習メモ（このブラウザに自動保存）
           </label>
-          {savedNotice && <span className="text-[11px] text-green-400">保存しました ✓</span>}
+          <span role="status" className="text-[11px]">
+            {saveNotice === "saved" && <span className="text-green-400">保存しました ✓</span>}
+            {saveNotice === "failed" && <span className="text-red-400 font-bold">⚠ 保存できませんでした</span>}
+          </span>
         </div>
         <textarea
           id={`note-${lessonId}`}

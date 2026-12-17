@@ -11,7 +11,7 @@ import {
 } from "@/lib/exam-types";
 import type { Grade } from "@/lib/lessons-data";
 import { CATEGORIES } from "@/lib/lessons-data";
-import { logAnswers, saveExamResult } from "@/lib/progress";
+import { logAnswer, logAnswers, saveExamResult, type SaveResult } from "@/lib/progress";
 
 interface ExamRunnerProps {
   questions: BankQuestion[];
@@ -30,8 +30,8 @@ interface ExamRunnerProps {
   onExit?: () => void;
   /** called when the user wants a fresh randomized run */
   onRestart?: () => void;
-  /** called once when the exam is scored, with the full result */
-  onFinish?: (result: ExamResult) => void;
+  /** called once when the exam is scored; return a SaveResult to surface save failures */
+  onFinish?: (result: ExamResult) => SaveResult | void;
 }
 
 const CAT_NAME: Record<string, string> = Object.fromEntries(
@@ -73,6 +73,11 @@ export function ExamRunner({
   const finishedRef = useRef(false);
   const topRef = useRef<HTMLDivElement>(null);
   const [result_, setResult_] = useState<ExamResult | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  /** 即時フィードバックで回答確定済みの設問 index（二重記録の防止） */
+  const answeredRef = useRef(new Set<number>());
+  /** logAnswer の保存に成功した index。採点時はこれ以外を記録する */
+  const loggedRef = useRef(new Set<number>());
 
   const effectiveLimit = isRetryWrongRun ? null : timeLimitSec;
   const remaining = effectiveLimit != null ? Math.max(0, effectiveLimit - elapsed) : null;
@@ -119,9 +124,22 @@ export function ExamRunner({
       subjects,
       wrongIds,
     };
-    if (recordResult && !isRetryWrongRun) saveExamResult(result);
-    logAnswers(activeQuestions.map((q, i) => ({ id: q.id, correct: answers[i] === q.answer })));
-    if (!isRetryWrongRun) onFinish?.(result);
+    // 保存に失敗しても結果画面は必ず出す
+    let failed = false;
+    try {
+      if (recordResult && !isRetryWrongRun) failed = !saveExamResult(result).ok || failed;
+      const unlogged = activeQuestions
+        .map((q, i) => ({ id: q.id, correct: answers[i] === q.answer, i }))
+        .filter(({ i }) => !loggedRef.current.has(i));
+      if (unlogged.length > 0) failed = !logAnswers(unlogged).ok || failed;
+      if (!isRetryWrongRun) {
+        const extra = onFinish?.(result);
+        if (extra && !extra.ok) failed = true;
+      }
+    } catch {
+      failed = true;
+    }
+    setSaveFailed(failed);
     setResult_(result);
     setFinished(true);
     setElapsed(result.durationSec);
@@ -155,14 +173,17 @@ export function ExamRunner({
 
   const select = useCallback(
     (optIdx: number) => {
-      if (instantFeedback && answers[cur] !== null) return;
+      if (instantFeedback && (answers[cur] !== null || answeredRef.current.has(cur))) return;
       setAnswers((prev) => {
         const next = [...prev];
         next[cur] = optIdx;
         return next;
       });
       if (instantFeedback) {
-        const isCorrect = optIdx === activeQuestions[cur].answer;
+        const q = activeQuestions[cur];
+        const isCorrect = optIdx === q.answer;
+        answeredRef.current.add(cur);
+        if (logAnswer(q.id, isCorrect).ok) loggedRef.current.add(cur);
         setStreak((s) => (isCorrect ? s + 1 : 0));
       }
     },
@@ -229,6 +250,9 @@ export function ExamRunner({
     setFinished(false);
     setResult_(null);
     finishedRef.current = false;
+    answeredRef.current.clear();
+    loggedRef.current.clear();
+    setSaveFailed(false);
     startRef.current = Date.now();
     setElapsed(0);
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "auto" }));
@@ -249,6 +273,7 @@ export function ExamRunner({
         onRestart={onRestart}
         onRetryWrong={result_.wrongIds.length > 0 ? retryWrongOnly : undefined}
         topRef={topRef}
+        saveFailed={saveFailed}
       />
     );
   }
@@ -260,9 +285,9 @@ export function ExamRunner({
   const timeCritical = remaining != null && remaining <= 60;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6" ref={topRef}>
+    <div className="max-w-3xl mx-auto px-4 py-6 scroll-mt-[var(--header-h)]" ref={topRef}>
       {/* sticky header bar */}
-      <div className="sticky top-14 z-30 -mx-4 px-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 mb-6">
+      <div className="sticky top-[var(--header-h)] z-30 -mx-4 px-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 mb-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-gray-500 truncate">{runTitle}</p>
@@ -490,6 +515,7 @@ function ExamResultView({
   onRestart,
   onRetryWrong,
   topRef,
+  saveFailed,
 }: {
   result: ExamResult;
   questions: BankQuestion[];
@@ -502,6 +528,7 @@ function ExamResultView({
   onRestart?: () => void;
   onRetryWrong?: () => void;
   topRef: React.RefObject<HTMLDivElement | null>;
+  saveFailed: boolean;
 }) {
   const [filter, setFilter] = useState<"wrong" | "flagged" | "all">(
     result.wrongIds.length > 0 ? "wrong" : "all"
@@ -536,7 +563,18 @@ function ExamResultView({
   const avgSec = result.total > 0 ? Math.round(result.durationSec / result.total) : 0;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-8" ref={topRef}>
+    <div className="max-w-3xl mx-auto px-4 py-8 scroll-mt-[var(--header-h)]" ref={topRef}>
+      {saveFailed && (
+        <div role="alert" className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 p-4">
+          <p className="text-sm font-bold text-red-400">⚠ 保存できませんでした</p>
+          <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+            この結果の一部または全部が学習履歴に残っていません。ブラウザの保存容量やプライベートモードの設定を確認してください。
+          </p>
+          <Link href="/dashboard" className="inline-block mt-2 text-xs font-bold text-amber-400 hover:underline">
+            進捗ページで保存状態を確認する →
+          </Link>
+        </div>
+      )}
       {/* verdict */}
       <div
         className={`rounded-2xl border p-6 text-center mb-6 ${
