@@ -1,4 +1,5 @@
-import type { Grade } from "@/lib/lessons-data";
+import type { QuizPracticeSettings } from "@/lib/quiz-practice-settings";
+import type { Grade, CategoryId } from "@/lib/lessons-data";
 import type { SaveResult } from "@/lib/progress";
 
 export const EXAM_SESSION_STORAGE_KEY = "jishu-hozen-exam-session";
@@ -10,6 +11,7 @@ export interface ExamSession {
   title: string;
   grade: Grade;
   examId?: string;
+  practiceSettings?: QuizPracticeSettings;
   instantFeedback: boolean;
   questionIds: string[];
   optionOrders: number[][];
@@ -24,6 +26,36 @@ export interface ExamSession {
   interruptedSec: number;
   startedAt: string;
   updatedAt: string;
+}
+
+// 旧セッションと同様、ストレージ層だけで検証できるよう実行時依存を持たない。
+const categoryIds = {
+  "seisan-kihon": true, "loss-efficiency": true, "jishu-hozen": true,
+  "kaizen-kaiseki": true, "setsubi-hozen": true,
+} satisfies Record<CategoryId, true>;
+
+export function parsePracticeSettings(value: unknown): QuizPracticeSettings | undefined {
+  if (!value || typeof value !== "object") return;
+  const { grade, categories, difficulty, priority, count, instantFeedback } = value as Partial<QuizPracticeSettings>;
+  if ((grade !== "1" && grade !== "2") || !Array.isArray(categories)
+    || (difficulty !== "all" && difficulty !== "basic" && difficulty !== "standard" && difficulty !== "hard")
+    || (priority !== "balanced" && priority !== "unseen" && priority !== "weak")
+    || (count !== 5 && count !== 10 && count !== 20 && count !== 30)
+    || typeof instantFeedback !== "boolean") return;
+  const ids = categories.filter(id => typeof id === "string" && Object.hasOwn(categoryIds, id));
+  return { grade, categories: [...new Set(ids)], difficulty, priority, count, instantFeedback };
+}
+
+function sanitizeSession(session: ExamSession): ExamSession {
+  if (session.practiceSettings === undefined) return session;
+  const settings = parsePracticeSettings(session.practiceSettings);
+  if (session.mode === "quiz" && settings?.categories.length && settings.grade === session.grade
+    && settings.instantFeedback === session.instantFeedback) {
+    return { ...session, practiceSettings: settings };
+  }
+  const copy = { ...session };
+  delete copy.practiceSettings;
+  return copy;
 }
 
 function nonnegative(value: unknown): value is number {
@@ -76,7 +108,7 @@ export function loadExamSession(): ExamSession | null {
   if (!raw) return null;
   try {
     const session: unknown = JSON.parse(raw);
-    return validSession(session) ? session : null;
+    return validSession(session) ? sanitizeSession(session) : null;
   } catch {
     return null;
   }
@@ -87,7 +119,7 @@ export function saveExamSession(session: ExamSession): SaveResult {
   if (!source) return { ok: false, reason: "unavailable" };
   let raw: string;
   try {
-    raw = JSON.stringify(session);
+    raw = JSON.stringify(sanitizeSession(session));
     if (!validSession(JSON.parse(raw))) return { ok: false, reason: "invalid-argument" };
   } catch {
     return { ok: false, reason: "invalid-argument" };

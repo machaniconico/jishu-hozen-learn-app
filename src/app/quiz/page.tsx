@@ -21,8 +21,10 @@ import type { BankQuestion } from "@/lib/exam-types";
 import { CATEGORIES, type Grade, type CategoryId } from "@/lib/lessons-data";
 import { getAnswerLog, getTargetGrade } from "@/lib/progress";
 import { getLessonById, getQuestionsForLesson } from "@/lib/lesson-question-map";
-
-const COUNTS = [5, 10, 20, 30] as const;
+import { QuizPracticeBuilder, practiceChoice } from "@/components/quiz-practice-builder";
+import {
+  buildQuizPractice, PRACTICE_COUNTS as COUNTS, PRACTICE_ID, type QuizPracticeSettings,
+} from "@/lib/quiz-practice-settings";
 
 function QuizPageInner() {
   const searchParams = useSearchParams();
@@ -33,6 +35,7 @@ function QuizPageInner() {
   const [instantFeedback, setInstantFeedback] = useState(true);
   const [shuffleOpts, setShuffleOpts] = useState(true);
   const [count, setCount] = useState(10);
+  const [practice, setPractice] = useState<QuizPracticeSettings | null>(null);
   const [run, setRun] = useState<BankQuestion[] | null>(null);
   const [resumed, setResumed] = useState<ExamSession | null>(null);
   // 同じ問題が選ばれても「もう一度」で ExamRunner を作り直すための通し番号
@@ -59,6 +62,7 @@ function QuizPageInner() {
   useOnTargetGradeChange((g) => {
     if (run) return;
     setGrade(g ?? "all");
+    if (practice && g) setPractice({ ...practice, grade: g });
     clearLesson();
   });
 
@@ -82,6 +86,7 @@ function QuizPageInner() {
     const target = getLessonById(lessonParam ?? "");
     if (!target) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- URL クエリはマウント後に反映する
+    setPractice(null);
     setGrade(target.grade);
     setCategory(target.category);
     setDifficulty("all");
@@ -116,11 +121,10 @@ function QuizPageInner() {
       : COUNTS.map((n) => ({ value: n, label: `${n}問`, active: count === n }));
 
   const startNow = () => {
-    const picked = buildPracticeSetFrom(pool, count, {
-      priority,
-      answerLog: getAnswerLog(),
-      shuffleOptions: shuffleOpts,
-    });
+    const answerLog = getAnswerLog();
+    const picked = practice
+      ? buildQuizPractice(practice, answerLog)
+      : buildPracticeSetFrom(pool, count, { priority, answerLog, shuffleOptions: shuffleOpts });
     if (picked.length === 0) return;
     setResumed(null);
     setRun(picked);
@@ -131,40 +135,47 @@ function QuizPageInner() {
   const start = () => guard(startNow);
 
   useResumeParam("quiz", (session, questions) => {
-    setInstantFeedback(session.instantFeedback);
+    setPractice(session.practiceSettings ?? null);
+    if (!session.practiceSettings) setInstantFeedback(session.instantFeedback);
     setResumed(session);
     setRun(questions);
     setRunNonce((n) => n + 1);
   });
 
   if (run && run.length > 0) {
-    const runGrade = resumed?.grade ?? (grade === "all" ? run[0].grade : grade);
-    const instant = resumed?.instantFeedback ?? instantFeedback;
+    const custom = !!practice || resumed?.examId === PRACTICE_ID;
+    const runGrade = resumed?.grade ?? practice?.grade ?? (grade === "all" ? run[0].grade : grade);
+    const instant = resumed?.instantFeedback ?? practice?.instantFeedback ?? instantFeedback;
     return (
-      <ExamRunner
-        key={runNonce}
-        sessionMode="quiz"
-        initialSession={resumed}
-        questions={run}
-        grade={runGrade}
-        timeLimitSec={null}
-        title={
-          resumed?.title ??
-          (lesson
-            ? `${lesson.title} 関連演習（${run.length}問）`
-            : `${instant ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`)
-        }
-        examId="quiz"
-        recordResult={false}
-        showSubjectBreakdown={new Set(run.map((q) => q.category)).size > 1}
-        instantFeedback={instant}
-        onExit={() => {
-          setRun(null);
-          setResumed(null);
-          window.scrollTo(0, 0);
-        }}
-        onRestart={startNow}
-      />
+      <>
+        {dialog}
+        <ExamRunner
+          key={runNonce}
+          sessionMode="quiz"
+          initialSession={resumed}
+          questions={run}
+          grade={runGrade}
+          timeLimitSec={null}
+          title={
+            resumed?.title ??
+            (practice ? `${runGrade}級 短時間演習（${run.length}問）` : lesson
+              ? `${lesson.title} 関連演習（${run.length}問）`
+              : `${instant ? "一問一答クイズ" : "確認テスト"}（${run.length}問）`)
+          }
+          examId={custom ? PRACTICE_ID : "quiz"}
+          isPracticeMode={custom}
+          practiceSettings={practice ?? undefined}
+          recordResult={false}
+          showSubjectBreakdown={new Set(run.map((q) => q.category)).size > 1}
+          instantFeedback={instant}
+          onExit={() => {
+            setRun(null);
+            setResumed(null);
+            window.scrollTo(0, 0);
+          }}
+          onRestart={custom && !practice ? undefined : start}
+        />
+      </>
     );
   }
 
@@ -181,6 +192,25 @@ function QuizPageInner() {
 
       <ResumeSessionCard className="mb-6" />
 
+      {!lesson && (
+        <div role="group" aria-label="出題範囲の選び方" className="grid grid-cols-2 gap-2 mb-4">
+          <button type="button" className={practiceChoice(!practice)} aria-pressed={!practice}
+            onClick={() => setPractice(null)}>
+            単一科目・全科目
+          </button>
+          <button type="button" className={practiceChoice(!!practice)} aria-pressed={!!practice}
+            onClick={() => setPractice(practice ?? {
+              grade: grade === "all" ? "2" : grade,
+              categories: category === "all" ? [] : [category],
+              difficulty: "all", priority: "balanced", count: 10, instantFeedback: true,
+            })}>
+            科目を組み合わせる
+          </button>
+        </div>
+      )}
+      {practice && !lesson ? (
+        <QuizPracticeBuilder settings={practice} onChange={setPractice} onStart={start} />
+      ) : (
       <div className="space-y-6 p-5 sm:p-6 bg-panel rounded-2xl border border-line">
         {lesson && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info/50 bg-info/10 px-4 py-3">
@@ -370,6 +400,7 @@ function QuizPageInner() {
             : `クイズスタート（${Math.min(count, matchingCount)}問） →`}
         </button>
       </div>
+      )}
 
       <div className="mt-6 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <Link href="/exam" className="text-info hover:underline">→ 本番モード（時間制限・科目別判定）</Link>

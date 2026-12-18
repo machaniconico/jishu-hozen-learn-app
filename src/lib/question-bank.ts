@@ -48,8 +48,8 @@ export interface BankFilter {
   difficulty?: 1 | 2 | 3;
 }
 
-export function getBankQuestions(filter?: BankFilter): BankQuestion[] {
-  return QUESTION_BANK.filter((q) => {
+export function getBankQuestions(filter?: BankFilter, source: readonly BankQuestion[] = QUESTION_BANK): BankQuestion[] {
+  return source.filter((q) => {
     if (filter?.grade && q.grade !== filter.grade) return false;
     if (filter?.category && q.category !== filter.category) return false;
     if (filter?.difficulty && q.difficulty !== filter.difficulty) return false;

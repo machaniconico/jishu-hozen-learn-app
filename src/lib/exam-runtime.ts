@@ -1,6 +1,9 @@
-import type { BankQuestion } from "@/lib/exam-types";
+import type { BankQuestion, ExamResult } from "@/lib/exam-types";
 import { loadExamSession, clearExamSession, type ExamSession } from "@/lib/exam-session";
-import { getDueReviewSummary, hasCompletedAttempt } from "@/lib/progress";
+import {
+  getDueReviewSummary, hasCompletedAttempt, markAttemptCompleted,
+  recordReviewOutcome, saveExamResult, type SaveResult,
+} from "@/lib/progress";
 import { getQuestionById, getQuestionsByIds, QUESTION_GRADE_MAP } from "@/lib/question-bank";
 import type { CategoryId, Grade } from "@/lib/lessons-data";
 
@@ -70,4 +73,36 @@ export function getDueQuestions(grade?: Grade, category?: CategoryId): BankQuest
   );
   const questions = getQuestionsByIds(queue.map((item) => item.id));
   return category ? questions.filter((q) => q.category === category) : questions;
+}
+
+/** 即時解説での確定時と、最後の一括採点で同じ復習ルールを使う。 */
+export function recordQuestionOutcome(
+  q: BankQuestion, answer: number | null, flagged: boolean, attemptId?: string
+): SaveResult {
+  const outcome =
+    answer === null ? "unanswered"
+    : answer !== q.answer ? "wrong"
+    : flagged ? "flagged-correct"
+    : "correct";
+  return recordReviewOutcome(q.id, outcome, attemptId);
+}
+
+/** 模試履歴の有無にかかわらず全問を復習に反映し、一部の保存失敗も呼び出し元に返す。 */
+export function saveAttempt(result: ExamResult, options: {
+  attemptId: string;
+  recordResult: boolean;
+  isPracticeMode: boolean;
+  recordQuestion: (index: number) => boolean;
+  onFinish?: (result: ExamResult) => SaveResult | void;
+}): boolean {
+  const { attemptId, recordResult, isPracticeMode, recordQuestion, onFinish } = options;
+  if (hasCompletedAttempt(attemptId)) return true;
+  let ok = true;
+  if (recordResult && !isPracticeMode) ok = saveExamResult(result).ok;
+  for (let i = 0; i < result.total; i++) {
+    if (!recordQuestion(i)) ok = false;
+  }
+  const extra = onFinish?.(result);
+  if (extra && !extra.ok) ok = false;
+  return markAttemptCompleted(attemptId).ok && ok;
 }

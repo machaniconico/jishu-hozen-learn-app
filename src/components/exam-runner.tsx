@@ -13,10 +13,8 @@ import type { CategoryId, Grade } from "@/lib/lessons-data";
 import { CATEGORIES } from "@/lib/lessons-data";
 import {
   hasCompletedAttempt,
-  markAttemptCompleted,
   recordReviewOutcome,
   recordStudyToday,
-  saveExamResult,
   type SaveResult,
 } from "@/lib/progress";
 import {
@@ -26,7 +24,7 @@ import {
   saveExamSession,
   type ExamSession,
 } from "@/lib/exam-session";
-import { hasSessionWork, optionOrderOf, type SessionMode } from "@/lib/exam-runtime";
+import { hasSessionWork, optionOrderOf, recordQuestionOutcome, saveAttempt, type SessionMode } from "@/lib/exam-runtime";
 import { notifyProgressChange, useContextBar } from "@/lib/client-state";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RelatedLessonLink } from "@/components/related-lesson-link";
@@ -51,6 +49,8 @@ interface ExamRunnerProps {
   examId: string;
   /** persist an ExamResult to history (true for mock exams) */
   recordResult?: boolean;
+  isPracticeMode?: boolean;
+  practiceSettings?: ExamSession["practiceSettings"];
   /** show subject-by-subject 足切り judgement (true for full mock exams) */
   showSubjectBreakdown?: boolean;
   /** true = show immediate right/wrong & explanation after each answer (quiz practice mode) */
@@ -128,6 +128,8 @@ export function ExamRunner({
   title,
   examId,
   recordResult = true,
+  isPracticeMode = false,
+  practiceSettings,
   showSubjectBreakdown = true,
   instantFeedback: instantFeedbackProp = false,
   sessionMode,
@@ -211,6 +213,7 @@ export function ExamRunner({
       grade,
       examId: s.isRetryWrongRun ? "review" : examId,
       instantFeedback,
+      practiceSettings: s.isRetryWrongRun ? undefined : practiceSettings,
       questionIds: s.activeQuestions.map((q) => q.id),
       optionOrders: s.activeQuestions.map(optionOrderOf),
       answers: s.answers,
@@ -226,7 +229,7 @@ export function ExamRunner({
     });
     setSessionIssue(saved.ok ? null : "save-failed");
     return saved.ok;
-  }, [sessionMode, grade, examId, instantFeedback, timeLimitSec]);
+  }, [sessionMode, grade, examId, instantFeedback, timeLimitSec, practiceSettings]);
 
   const pause = useCallback(() => {
     const clock = clockRef.current;
@@ -298,14 +301,9 @@ export function ExamRunner({
   const recordQuestion = useCallback((i: number): boolean => {
     if (recordedRef.current.has(i)) return true;
     const s = stateRef.current;
-    const q = s.activeQuestions[i];
-    const a = s.answers[i];
-    const outcome =
-      a === null ? "unanswered"
-      : a !== q.answer ? "wrong"
-      : s.flags[i] ? "flagged-correct"
-      : "correct";
-    const ok = recordReviewOutcome(q.id, outcome, sessionMode ? s.attempt.id : undefined).ok;
+    const { ok } = recordQuestionOutcome(
+      s.activeQuestions[i], s.answers[i], s.flags[i], sessionMode ? s.attempt.id : undefined
+    );
     if (ok) recordedRef.current.add(i);
     return ok;
   }, [sessionMode]);
@@ -362,17 +360,13 @@ export function ExamRunner({
     // 保存に失敗しても結果画面は必ず出す
     let failed = false;
     try {
-      if (!hasCompletedAttempt(attempt.id)) {
-        if (recordResult && !isRetryWrongRun) failed = !saveExamResult(result).ok || failed;
-        activeQuestions.forEach((_, i) => {
-          failed = !recordQuestion(i) || failed;
-        });
-        if (!isRetryWrongRun) {
-          const extra = onFinish?.(result);
-          if (extra && !extra.ok) failed = true;
-        }
-        failed = !markAttemptCompleted(attempt.id).ok || failed;
-      }
+      failed = !saveAttempt(result, {
+        attemptId: attempt.id,
+        recordResult: recordResult && !isRetryWrongRun,
+        isPracticeMode,
+        recordQuestion,
+        onFinish: isRetryWrongRun ? undefined : onFinish,
+      });
       clearExamSessionIfAttempt(attempt.id);
       notifyProgressChange();
     } catch {
@@ -390,6 +384,7 @@ export function ExamRunner({
     grade,
     examId,
     recordResult,
+    isPracticeMode,
     isRetryWrongRun,
     showSubjectBreakdown,
     effectiveLimit,
@@ -569,7 +564,9 @@ export function ExamRunner({
         flags={flags}
         grade={grade}
         title={runTitle}
-        showSubjectBreakdown={showSubjectBreakdown && !isRetryWrongRun}
+        showSubjectBreakdown={isPracticeMode || (showSubjectBreakdown && !isRetryWrongRun)}
+        practice={isPracticeMode}
+        canRepeat={!!practiceSettings}
         onExit={onExit}
         onRestart={onRestart}
         onReview={sessionMode === "review" ? onExit : undefined}
@@ -937,6 +934,8 @@ function ExamResultView({
   flags,
   grade,
   title,
+  practice,
+  canRepeat,
   showSubjectBreakdown,
   onExit,
   onRestart,
@@ -951,6 +950,8 @@ function ExamResultView({
   flags: boolean[];
   grade: Grade;
   title: string;
+  practice: boolean;
+  canRepeat: boolean;
   showSubjectBreakdown: boolean;
   onExit?: () => void;
   onRestart?: () => void;
@@ -1008,6 +1009,7 @@ function ExamResultView({
     </button>
   );
 
+  const reviewLabel = practice ? "今日の点検で復習する" : "足切り科目・誤答を今日の点検で確認する";
   const reviewClass =
     "flex-1 min-w-[16rem] min-h-11 inline-flex items-center justify-center px-4 py-2 rounded-xl text-sm font-bold bg-primary text-on-primary hover:bg-primary-hover text-center";
   const secondaryClass =
@@ -1031,13 +1033,15 @@ function ExamResultView({
       {/* verdict */}
       <div
         className={`rounded-2xl border p-6 text-center mb-6 ${
-          pass ? "bg-success/10 border-success" : "bg-danger/10 border-danger"
+          practice ? "bg-panel border-line" : pass ? "bg-success/10 border-success" : "bg-danger/10 border-danger"
         }`}
       >
         <p className="text-xs text-muted mb-1">{title}</p>
-        <p className={`text-sm font-bold mb-2 ${pass ? "text-success" : "text-danger"}`}>
-          {pass ? "合格ライン到達" : "合格ライン未達"}
-        </p>
+        {practice ? <p className="text-sm font-bold text-ink mb-2">正答率</p> : (
+          <p className={`text-sm font-bold mb-2 ${pass ? "text-success" : "text-danger"}`}>
+            {pass ? "合格ライン到達" : "合格ライン未達"}
+          </p>
+        )}
         <p className="text-5xl font-extrabold text-ink tabular-nums">
           {result.percent}
           <span className="text-2xl text-muted ml-1">%</span>
@@ -1053,11 +1057,13 @@ function ExamResultView({
             中断あり（{result.interruptedCount}回・{interruptedMinutes}分）
           </p>
         )}
-        <p className="text-xs text-muted mt-2">
-          判定基準: 全体 {PASS_LINE}% 以上
-          {showSubjectBreakdown ? ` ＋ 各科目 ${SUBJECT_PASS_LINE}% 以上（足切り）` : ""}
-        </p>
-        {!pass && failedSubjects.length > 0 && showSubjectBreakdown && (
+        {!practice && (
+          <p className="text-xs text-muted mt-2">
+            判定基準: 全体 {PASS_LINE}% 以上
+            {showSubjectBreakdown ? ` ＋ 各科目 ${SUBJECT_PASS_LINE}% 以上（足切り）` : ""}
+          </p>
+        )}
+        {!practice && !pass && failedSubjects.length > 0 && showSubjectBreakdown && (
           <p className="text-sm text-danger mt-2 font-semibold">
             足切り: {failedSubjects.map((s) => CAT_NAME[s.category]).join("・")} が基準未満
           </p>
@@ -1068,11 +1074,11 @@ function ExamResultView({
       <div className="flex flex-wrap gap-3 mb-6">
         {onReview ? (
           <button type="button" onClick={onReview} className={reviewClass}>
-            足切り科目・誤答を今日の点検で確認する
+            {reviewLabel}
           </button>
         ) : (
           <Link href="/review" className={reviewClass}>
-            足切り科目・誤答を今日の点検で確認する
+            {reviewLabel}
           </Link>
         )}
         {onRetryWrong && (
@@ -1082,7 +1088,7 @@ function ExamResultView({
         )}
         {onRestart && (
           <button type="button" onClick={onRestart} className={`flex-1 min-w-[10rem] ${secondaryClass}`}>
-            もう一度（新しい出題）
+            {canRepeat ? "同じ条件でもう一度" : "もう一度（新しい出題）"}
           </button>
         )}
         {onExit && (
@@ -1116,17 +1122,17 @@ function ExamResultView({
       {/* subject breakdown */}
       {showSubjectBreakdown && result.subjects.length > 0 && (
         <div className="mb-6 rounded-2xl border border-line bg-panel p-5">
-          <h3 className="text-sm font-bold text-ink mb-4">科目別スコア（足切りライン {SUBJECT_PASS_LINE}%）</h3>
+          <h3 className="text-sm font-bold text-ink mb-4">科目別スコア{!practice && `（足切りライン ${SUBJECT_PASS_LINE}%）`}</h3>
           <div className="space-y-3.5">
             {result.subjects.map((s) => (
               <div key={s.category}>
                 <div className="flex flex-wrap items-center justify-between text-sm mb-1 gap-x-2">
                   <span className="text-ink font-medium"><CategoryLabel id={s.category} /></span>
                   <div className="flex items-center gap-2 tabular-nums">
-                    <span className={s.passed ? "text-muted" : "text-danger font-bold"}>
-                      {s.correct}/{s.total}（{s.percent}%）{s.passed ? "" : " 足切り"}
+                    <span className={practice || s.passed ? "text-muted" : "text-danger font-bold"}>
+                      {s.correct}/{s.total}（{s.percent}%）{practice || s.passed ? "" : " 足切り"}
                     </span>
-                    {!s.passed && (
+                    {!practice && !s.passed && (
                       <Link href={`/learn/${grade}/${s.category}`} className="text-xs text-info hover:underline">
                         テキスト復習 →
                       </Link>
@@ -1135,14 +1141,14 @@ function ExamResultView({
                 </div>
                 <div className="relative h-2.5 rounded-full bg-raised overflow-hidden">
                   <div
-                    className={`h-full transition-all ${s.passed ? "bg-success" : "bg-danger"}`}
+                    className={`h-full transition-all ${practice ? "bg-info" : s.passed ? "bg-success" : "bg-danger"}`}
                     style={{ width: `${s.percent}%` }}
                   />
-                  <div
+                  {!practice && <div
                     className="absolute top-0 bottom-0 w-0.5 bg-caution"
                     style={{ left: `${SUBJECT_PASS_LINE}%` }}
                     title={`足切りライン ${SUBJECT_PASS_LINE}%`}
-                  />
+                  />}
                 </div>
               </div>
             ))}
