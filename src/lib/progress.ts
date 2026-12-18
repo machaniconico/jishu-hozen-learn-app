@@ -274,6 +274,12 @@ function readProgress() {
   } as const;
 }
 
+/** 保存領域と生データを公開せず、検証結果と進捗を一度の読み取りで取得する。 */
+export function getProgressSnapshot() {
+  const state = readProgress();
+  return { status: state.status, progress: "progress" in state ? state.progress : undefined };
+}
+
 export function getProgressStatus(): ProgressStatus {
   return readProgress().status;
 }
@@ -528,9 +534,13 @@ export function getWrongQuestionIds(): string[] {
   return wrongQuestionIds(getAnswerLog());
 }
 
+export function validAnswerCounts({ correct, wrong }: AnswerStat): boolean {
+  return isCount(correct) && isCount(wrong) && Number.isSafeInteger(correct + wrong);
+}
+
 function wrongQuestionIds(log: Record<string, AnswerStat>): string[] {
   return Object.entries(log)
-    .filter(([, s]) => s.wrong > 0 && s.correct < s.wrong + 2)
+    .filter(([, s]) => validAnswerCounts(s) && s.wrong > 0 && s.correct < s.wrong + 2)
     .sort((a, b) => b[1].wrong - a[1].wrong)
     .map(([id]) => id);
 }
@@ -582,7 +592,7 @@ export function getDaysUntilExam(): number | null {
   return daysUntilExam(getExamDate(), jstDateKey());
 }
 
-function daysUntilExam(d: string | null, today: string): number | null {
+export function daysUntilExam(d: string | null, today: string): number | null {
   if (!d || !validDate(d)) return null;
   return (Date.parse(d) - Date.parse(today)) / DAY_MS;
 }
@@ -702,9 +712,13 @@ export interface DueReviewItem {
 }
 
 /** Keep the scheduled date visible. Only eligibility and lateness use the shorter interval. */
-export function getDueReviewSummary({ grade, questionGradeMap, limit }: ReviewQueueOptions = {}) {
-  const p = getProgress();
-  const today = jstDateKey();
+export function getDueReviewSummary(options?: ReviewQueueOptions) {
+  return buildDueReviewSummary(getProgress(), jstDateKey(), options);
+}
+
+export function buildDueReviewSummary(
+  p: UserProgress, today: string, { grade, questionGradeMap, limit }: ReviewQueueOptions = {}
+) {
   const cap = reviewIntervalCap(p.examDate, today);
   const reviewState = p.reviewState ?? {};
   const items = new Map(Object.entries(reviewState));

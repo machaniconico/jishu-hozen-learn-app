@@ -19,7 +19,8 @@ import { getDueQuestions, loadResumableSession } from "@/lib/exam-runtime";
 import { FLASHCARD_GRADE_MAP, flashcardDueHref } from "@/lib/flashcard-data";
 import { ALL_LESSONS, CATEGORIES, getCategoryStorageId, type Grade, type Lesson } from "@/lib/lessons-data";
 import {
-  getAnswerLog,
+  getProgressSnapshot,
+  jstDateKey,
   getBookmarks,
   getDailyReviewLimit,
   getDaysUntilExam,
@@ -28,10 +29,9 @@ import {
   getLastLesson,
   getStreak,
   getStudyDays,
-  getTargetGrade,
-  isLessonComplete,
   setTargetGrade,
 } from "@/lib/progress";
+import { buildStudyRoadmap, prioritySubject } from "@/lib/study-roadmap";
 
 function gradeLessons(grade: Grade): Lesson[] {
   const order = CATEGORIES.map((c) => c.id);
@@ -40,15 +40,16 @@ function gradeLessons(grade: Grade): Lesson[] {
   );
 }
 
-const isDone = (l: Lesson) => isLessonComplete(getCategoryStorageId(l.grade, l.category), l.id);
-
 /** 画面に必要な学習状態を localStorage からまとめて読む */
 function readSnapshot() {
-  const target = getTargetGrade();
+  const snapshot = getProgressSnapshot();
+  const target = snapshot.progress?.targetGrade ?? null;
   const lastLesson = getLastLesson();
   const grade: Grade = target ?? lastLesson?.grade ?? "2";
   const lessons = gradeLessons(grade);
-  const done = new Set(lessons.filter(isDone).map((l) => l.id));
+  const done = new Set(lessons.filter((l) =>
+    snapshot.progress?.categories[getCategoryStorageId(grade, l.category)]?.lessons[l.id]
+  ).map((l) => l.id));
   const last = lessons.find((l) => l.id === lastLesson?.lessonId);
   const resume = last && !done.has(last.id) ? last : undefined;
   const hasHistory =
@@ -56,10 +57,11 @@ function readSnapshot() {
     || lastLesson !== null
     || done.size > 0
     || getExamResults().length > 0
-    || Object.keys(getAnswerLog()).length > 0
+    || Object.keys(snapshot.progress?.answerLog ?? {}).length > 0
     || getBookmarks().length > 0
     || loadResumableSession() !== null;
   return {
+    priority: prioritySubject(buildStudyRoadmap(grade, snapshot, jstDateKey())),
     target,
     grade,
     hasHistory,
@@ -251,6 +253,13 @@ export function HomeToday(stats: Stats) {
           <p className="text-sm text-success font-bold">{grade}級の講義はすべて完了しています。</p>
         )}
       </section>
+
+      {snap.priority && (
+        <Link href={snap.priority.action.href} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 rounded-lg px-2 py-2 text-sm text-ink hover:bg-raised hover:underline">
+          <span className="tabular-nums">{grade}級 {snap.priority.name} · {snap.priority.due ? `期限到来 ${snap.priority.due}問` : "重点復習"}</span>
+          <span className="font-semibold text-info">{snap.priority.action.label} →</span>
+        </Link>
+      )}
 
       <section className="pt-4" aria-label={`${grade}級の進捗と演習`}>
         <div className="flex items-center justify-between text-sm mb-1.5">

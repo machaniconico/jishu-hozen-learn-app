@@ -2,18 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { CATEGORIES, type Grade } from "@/lib/lessons-data";
 import {
-  CATEGORIES,
-  getLessons,
-  getCategoryStorageId,
-  type Grade,
-  type CategoryId,
-} from "@/lib/lessons-data";
-import {
-  getCategoryCompletionCount,
   getPastExamScore,
   resetAllProgress,
-  getProgressStatus,
+  getProgressSnapshot,
   getRawProgress,
   exportProgressJson,
   importProgressJson,
@@ -22,22 +15,22 @@ import {
   type SaveFailureReason,
   getExamResults,
   getBestExamPercent,
-  getExamDate,
   setExamDate,
-  getDaysUntilExam,
+  daysUntilExam,
+  jstDateKey,
   getStreak,
   getTotalStudyDays,
-  getCategoryAccuracy,
   getCalcStats,
   getTargetGrade,
   type AnswerStat,
 } from "@/lib/progress";
 import { OFFICIAL_EXAMS } from "@/lib/past-exam-data";
-import { QUESTION_CATEGORY_MAP, QUESTION_GRADE_MAP, getBankStats } from "@/lib/question-bank";
+import { buildStudyRoadmap, examPlan, type StudyRoadmap, type Subject } from "@/lib/study-roadmap";
+import { StudyRoadmapPanel } from "@/components/study-roadmap-panel";
 import { CALC_TOPICS } from "@/lib/calc-generator";
 import { CategoryIcon } from "@/components/icons";
 import { ConfirmDialog, type DialogAction } from "@/components/confirm-dialog";
-import { notifyProgressChange, useOnTargetGradeChange } from "@/lib/client-state";
+import { notifyProgressChange, subscribeProgress, useOnTargetGradeChange } from "@/lib/client-state";
 import { chipClass } from "@/lib/ui";
 import { PASS_LINE, type ExamResult } from "@/lib/exam-types";
 
@@ -68,29 +61,17 @@ type PendingAction = { kind: "restore"; fileName: string; json: string } | { kin
 
 type Notice = { tone: "success" | "error"; text: string };
 
-interface CategoryStats {
-  grade: Grade;
-  category: CategoryId;
-  completed: number;
-  total: number;
-  percent: number;
-}
-
-const CAT = (id: CategoryId) => CATEGORIES.find((c) => c.id === id);
-
 export default function DashboardPage() {
-  const [stats, setStats] = useState<CategoryStats[]>([]);
+  const [maps, setMaps] = useState<StudyRoadmap[]>([]);
   const [examScores, setExamScores] = useState<Record<string, { score: number; total: number; date: string } | null>>({});
   const [results, setResults] = useState<ExamResult[]>([]);
   const [bestPct, setBestPct] = useState<{ "2": number | null; "1": number | null }>({ "2": null, "1": null });
-  const [accuracy, setAccuracy] = useState<Array<{ category: CategoryId; correct: number; total: number; percent: number }>>([]);
   const [examDate, setExamDateState] = useState<string>("");
   const [daysLeft, setDaysLeft] = useState<number | null>(null);
   const [streak, setStreak] = useState(0);
   const [totalDays, setTotalDays] = useState(0);
   const [status, setStatus] = useState<ProgressStatus | null>(null);
   const protectedData = status === "corrupt" || status === "unsupported-version";
-  const [refreshKey, setRefreshKey] = useState(0);
   const [scope, setScope] = useState<Grade | "all">("all");
   const [calcStats, setCalcStats] = useState<Record<string, AnswerStat>>({});
   const [pending, setPending] = useState<PendingAction | null>(null);
@@ -107,44 +88,29 @@ export default function DashboardPage() {
   useOnTargetGradeChange((g) => setScope(g ?? "all"));
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
-    setStatus(getProgressStatus());
-    const newStats: CategoryStats[] = [];
-    for (const grade of ["2", "1"] as Grade[]) {
-      for (const c of CATEGORIES) {
-        const lessons = getLessons(grade, c.id);
-        if (lessons.length === 0) continue;
-        const storageId = getCategoryStorageId(grade, c.id);
-        const count = getCategoryCompletionCount(storageId, lessons.length);
-        newStats.push({ grade, category: c.id, completed: count.completed, total: count.total, percent: count.percent });
-      }
-    }
-    setStats(newStats);
+    const readDashboard = () => {
+      const snapshot = getProgressSnapshot();
+      setStatus(snapshot.status);
+      const today = jstDateKey();
+      const grades: Grade[] = snapshot.progress ? ["2", "1"] : ["2"];
+      setMaps(grades.map((grade) => buildStudyRoadmap(grade, snapshot, today)));
 
-    const es: Record<string, { score: number; total: number; date: string } | null> = {};
-    for (const exam of OFFICIAL_EXAMS) es[exam.id] = getPastExamScore(exam.id);
-    setExamScores(es);
+      const es: Record<string, { score: number; total: number; date: string } | null> = {};
+      for (const exam of OFFICIAL_EXAMS) es[exam.id] = getPastExamScore(exam.id);
+      setExamScores(es);
 
-    setResults(getExamResults());
-    setBestPct({ "2": getBestExamPercent("2"), "1": getBestExamPercent("1") });
-    setAccuracy(getCategoryAccuracy(
-      scope === "all"
-        ? QUESTION_CATEGORY_MAP
-        : Object.fromEntries(
-            Object.entries(QUESTION_CATEGORY_MAP).filter(([id]) => QUESTION_GRADE_MAP[id] === scope)
-          )
-    ));
-    setCalcStats(getCalcStats());
-    setExamDateState(getExamDate() ?? "");
-    setDaysLeft(getDaysUntilExam());
-    setStreak(getStreak());
-    setTotalDays(getTotalStudyDays());
-  }, [refreshKey, scope]);
-
-  const refresh = () => {
-    setRefreshKey((k) => k + 1);
-    notifyProgressChange();
-  };
+      setResults(getExamResults());
+      setBestPct({ "2": getBestExamPercent("2"), "1": getBestExamPercent("1") });
+      setCalcStats(getCalcStats());
+      const date = snapshot.progress?.examDate ?? null;
+      setExamDateState(date ?? "");
+      setDaysLeft(daysUntilExam(date, today));
+      setStreak(getStreak());
+      setTotalDays(getTotalStudyDays());
+    };
+    readDashboard();
+    return subscribeProgress(readDashboard);
+  }, []);
 
   const showError = (text: string) => setNotice({ tone: "error", text });
   const showSuccess = (text: string) => setNotice({ tone: "success", text });
@@ -153,23 +119,22 @@ export default function DashboardPage() {
     setNotice(null);
     const result = setExamDate(v || null);
     if (!result.ok) {
-      refresh();
+      notifyProgressChange();
       return showError(messages[result.reason]);
     }
-    setExamDateState(v);
-    setDaysLeft(getDaysUntilExam());
+    notifyProgressChange();
   };
 
+  const visibleMaps = maps.filter((map) => scope === "all" || map.status === "unavailable" || map.grade === scope);
+  const stats = visibleMaps.flatMap((map) => map.subjects);
   const total2 = stats.filter((s) => s.grade === "2");
   const total1 = stats.filter((s) => s.grade === "1");
   const totalCompleted2 = total2.reduce((s, x) => s + x.completed, 0);
   const totalLessons2 = total2.reduce((s, x) => s + x.total, 0);
   const totalCompleted1 = total1.reduce((s, x) => s + x.completed, 0);
   const totalLessons1 = total1.reduce((s, x) => s + x.total, 0);
-  const allCompleted =
-    scope === "2" ? totalCompleted2 : scope === "1" ? totalCompleted1 : totalCompleted2 + totalCompleted1;
-  const allLessonsCount =
-    scope === "2" ? totalLessons2 : scope === "1" ? totalLessons1 : totalLessons2 + totalLessons1;
+  const allCompleted = totalCompleted2 + totalCompleted1;
+  const allLessonsCount = totalLessons2 + totalLessons1;
   const scopeLabel = scope === "all" ? "全級" : `${scope}級`;
   const overallPercent = allLessonsCount > 0 ? Math.round((allCompleted / allLessonsCount) * 100) : 0;
 
@@ -206,12 +171,12 @@ export default function DashboardPage() {
     setNotice(null);
     if (action.kind === "restore") {
       const result = importProgressJson(action.json);
-      refresh();
+      notifyProgressChange();
       if (!result.ok) return showError(messages[result.reason]);
       showSuccess("学習進捗を復元しました。");
     } else {
       const result = resetAllProgress();
-      refresh();
+      notifyProgressChange();
       if (!result.ok) return showError(messages[result.reason]);
       showSuccess("学習進捗を削除しました。");
     }
@@ -232,16 +197,16 @@ export default function DashboardPage() {
     }
     const result = exportProgressJson();
     if (!result.ok) {
-      refresh();
+      notifyProgressChange();
       return showError(messages[result.reason]);
     }
     downloadJson(result.json, result.filename);
   };
 
-  const bankStats = getBankStats();
+  const plan = examPlan(daysLeft, allLessonsCount - allCompleted);
   const scopedResults = scope === "all" ? results : results.filter((r) => r.grade === scope);
   const recentResults = scopedResults.slice(-12);
-  const weakest = accuracy[0];
+
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10">
@@ -324,19 +289,23 @@ export default function DashboardPage() {
           <h2 className="text-sm font-semibold text-muted mb-3">受験日とカウントダウン</h2>
           <div className="flex items-center gap-4 flex-wrap">
             <input
-              type="date"
+              type="date" aria-label="受験日"
               disabled={protectedData || status === "unavailable"}
               value={examDate}
               onChange={(e) => onSetDate(e.target.value)}
-              className="bg-panel border border-line rounded-lg px-3 py-2 text-sm text-ink"
+              className="min-h-11 max-w-full bg-panel border border-line rounded-lg px-3 py-2 text-sm text-ink"
             />
             {daysLeft != null ? (
-              daysLeft >= 0 ? (
-                <p className="text-ink text-sm">
-                  本番まで <span className="text-3xl font-extrabold text-ink tabular-nums">{daysLeft}</span> 日
-                  {daysLeft <= 90 && allLessonsCount > 0 && (
-                    <span className="block text-xs text-muted mt-1">
-                      {scopeLabel}の残レッスン {allLessonsCount - allCompleted} 本 → 1日 約{Math.max(1, Math.ceil((allLessonsCount - allCompleted) / Math.max(1, daysLeft)))} 本ペース ／ 毎日 模試20〜30問を推奨
+              plan.href ? (
+                <Link href={plan.href} className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-bold text-on-primary hover:bg-primary-hover">
+                  今日は受験日です。直前対策へ →
+                </Link>
+              ) : daysLeft > 0 ? (
+                <p className="text-ink text-sm tabular-nums">
+                  本番まで <span className="text-3xl font-extrabold">{daysLeft}</span> 日
+                  {allLessonsCount > 0 && (
+                    <span className="block text-sm text-muted mt-1">
+                      {scopeLabel}の残り {allLessonsCount - allCompleted} 講 · 目安 {plan.perDay} 講/日
                     </span>
                   )}
                 </p>
@@ -367,6 +336,12 @@ export default function DashboardPage() {
           <div className="h-full bg-success transition-all duration-500" style={{ width: `${overallPercent}%` }} />
         </div>
       </section>
+
+      <div id="roadmap" className="scroll-mt-20">
+        {visibleMaps.map((map) => (
+          <StudyRoadmapPanel key={map.status === "available" ? map.grade : map.status} roadmap={map} />
+        ))}
+      </div>
 
       {/* mock exam history chart */}
       <section className="mb-8 p-6 rounded-2xl bg-panel border border-line">
@@ -407,47 +382,6 @@ export default function DashboardPage() {
             </div>
           </>
         )}
-      </section>
-
-      {/* weak area analysis */}
-      <section className="mb-8 p-6 rounded-2xl bg-panel border border-line">
-        <h2 className="text-sm font-semibold text-muted mb-2">科目別 正答率（クイズ・模試・ドリルの累計）</h2>
-        {accuracy.length === 0 ? (
-          <p className="text-muted text-sm py-3">まだ問題を解いていません。クイズや本番モードで解くと、ここに弱点が見えます。</p>
-        ) : (
-          <>
-            {weakest && (
-              <p className="text-sm text-ink mb-4">
-                最も弱い科目: <span className="font-semibold">{CAT(weakest.category)?.name}</span>（{weakest.percent}%）— まずはここを重点的に。
-              </p>
-            )}
-            <div className="space-y-3">
-              {CATEGORIES.map((c) => {
-                const a = accuracy.find((x) => x.category === c.id);
-                const pct = a?.percent ?? null;
-                return (
-                  <div key={c.id}>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <Link href="/quiz" className="inline-flex items-center gap-1.5 text-ink hover:text-ink"><CategoryIcon id={c.id} className="w-4 h-4" />{c.name}</Link>
-                      <span className="text-muted">{a ? `${a.correct}/${a.total}（${pct}%）` : "未挑戦"}</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-raised overflow-hidden">
-                      <div
-                        className={`h-full transition-all ${pct == null ? "bg-raised" : pct >= 70 ? "bg-success" : pct >= 50 ? "bg-caution" : "bg-danger"}`}
-                        style={{ width: `${pct ?? 0}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-4 flex flex-wrap gap-3 text-xs">
-              <Link href="/review" className="text-info hover:underline">→ 間違えた問題を復習する</Link>
-              <Link href="/quiz" className="text-info hover:underline">→ 苦手科目だけクイズする</Link>
-            </div>
-          </>
-        )}
-        <p className="text-xs text-muted mt-3">問題バンク収録数: 合計 {bankStats.total}問（2級 {bankStats.byGrade["2"]} / 1級 {bankStats.byGrade["1"]}）</p>
       </section>
 
       {/* calc drill accuracy */}
@@ -543,7 +477,7 @@ function GradeSummary({
   grade: Grade;
   completed: number;
   total: number;
-  stats: CategoryStats[];
+  stats: Subject[];
 }) {
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
   return (

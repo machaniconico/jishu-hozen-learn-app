@@ -12,6 +12,7 @@ import { RelatedLessonLink } from "@/components/related-lesson-link";
 import type { ExamSession } from "@/lib/exam-session";
 import { getDueQuestions } from "@/lib/exam-runtime";
 import { FLASHCARD_GRADE_MAP, filterDueByCategory, flashcardDueHref } from "@/lib/flashcard-data";
+import { reviewParams } from "@/lib/study-roadmap";
 import { chipClass } from "@/lib/ui";
 import { useOnTargetGradeChange } from "@/lib/client-state";
 import {
@@ -129,7 +130,6 @@ function ReviewPageInner() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 静的書き出しの HTML と一致させるため localStorage はマウント後に読む
     load();
-    setGradeFilter(getTargetGrade() ?? "all");
     setReady(true);
   }, []);
 
@@ -180,17 +180,20 @@ function ReviewPageInner() {
     });
   });
 
-  const startDueFromHome = useEffectEvent((limit: number) => {
-    guard(() => runDue(getTargetGrade() ?? "all", "all", limit));
+  const startDueFromHome = useEffectEvent((grade: GradeFilter, category: CategoryFilter, limit: number) => {
+    guard(() => runDue(grade, category, limit));
   });
 
-  // ホームの「今日の点検」ボタンから直接開始する
   useEffect(() => {
-    const start = searchParams.get("start");
-    if (start !== "5" && start !== "daily") return;
-    const limit = start === "5" ? 5 : getDailyReviewLimit();
-    startDueFromHome(limit);
-    window.history.replaceState(null, "", pathname);
+    const { grade, category, limit } = reviewParams(searchParams, getTargetGrade(), getDailyReviewLimit());
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- URL と端末の受験級から初期フィルターを同期する
+    setGradeFilter(grade);
+    setCategoryFilter(category);
+    if (limit === null) return;
+    startDueFromHome(grade, category, limit);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("start");
+    window.history.replaceState(null, "", next.size ? `${pathname}?${next}` : pathname);
   }, [searchParams, pathname]);
 
   if (run) {
