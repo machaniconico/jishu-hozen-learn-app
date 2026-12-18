@@ -69,12 +69,13 @@ export function LessonStudyShell({
   };
 
   return (
-    <div>
+    <div className="lesson-study">
       {/* Sticky study toolbar */}
       <div className="sticky top-[var(--header-h)] z-30 mb-6 flex items-center justify-between gap-2 overflow-x-auto scrollbar-hide sm:flex-wrap p-3 rounded-xl bg-panel border border-line shadow-lg shadow-black/10 print:hidden">
         <div className="flex shrink-0 sm:shrink sm:flex-wrap items-center gap-2 whitespace-nowrap">
           <button
             type="button"
+            aria-pressed={redSheet}
             onClick={() => setRedSheet((v) => !v)}
             className={`inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg text-sm font-bold border transition-colors ${
               redSheet
@@ -83,7 +84,7 @@ export function LessonStudyShell({
             }`}
           >
             <EyeOffIcon className="w-4 h-4" />
-            {redSheet ? "赤シート ON（タップでめくる）" : "赤シート暗記"}
+            {redSheet ? "赤シート ON" : "赤シート暗記"}
           </button>
 
           <button

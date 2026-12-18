@@ -1,20 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
+import { AnswerReveal } from "@/components/answer-reveal";
 import type { LessonSection } from "@/lib/lessons-data";
 import { LessonDiagram } from "@/components/lesson-diagrams";
 import { CalculatorIcon, CheckIcon } from "@/components/icons";
 
+const RedSheet = createContext(false);
+
 function RedMask({ children }: { children: React.ReactNode }) {
-  const [revealed, setRevealed] = useState(false);
+  const active = useContext(RedSheet);
   return (
-    <span
-      onClick={() => setRevealed((v) => !v)}
-      title="赤シートON時はタップで表示/隠すを切替"
-      className={`red-sheet-term ${revealed ? "red-sheet-revealed" : ""}`}
-    >
-      {children}
-    </span>
+    <>
+      <AnswerReveal active={active}>{children}</AnswerReveal>
+      {active && <span className="hidden print:inline" aria-hidden="true">{children}</span>}
+    </>
   );
 }
 
@@ -45,11 +45,13 @@ export function LessonRenderer({
   redSheet?: boolean;
 }) {
   return (
-    <div className={`space-y-8 ${redSheet ? "red-sheet-active" : ""}`}>
-      {sections.map((section, idx) => (
-        <SectionView key={idx} idx={idx} section={section} />
-      ))}
-    </div>
+    <RedSheet value={redSheet}>
+      <div className="space-y-8">
+        {sections.map((section, idx) => (
+          <SectionView key={idx} idx={idx} section={section} />
+        ))}
+      </div>
+    </RedSheet>
   );
 }
 
@@ -336,8 +338,9 @@ function ExampleBox({
         </span>
         <button
           type="button"
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="text-xs font-semibold text-amber-300 hover:underline print:hidden"
+          className="min-h-11 min-w-11 text-xs font-semibold text-amber-300 hover:underline print:hidden"
         >
           {open ? "解き方を隠す" : "解き方を見る"}
         </button>
@@ -346,24 +349,22 @@ function ExampleBox({
         <p className="text-sm text-ink leading-relaxed font-medium whitespace-pre-wrap">
           {example.problem}
         </p>
-        {open && (
-          <div className="space-y-3 pt-3 border-t border-line">
-            <p className="text-xs font-bold text-amber-400">【ステップ解法】</p>
-            <ol className="space-y-2">
-              {example.steps.map((st, i) => (
-                <li key={i} className="flex items-start gap-2.5 text-sm text-ink leading-relaxed">
-                  <span className="shrink-0 w-5 h-5 rounded-full bg-raised text-amber-400 text-xs font-bold flex items-center justify-center mt-0.5">
-                    {i + 1}
-                  </span>
-                  <span><RichText text={st} /></span>
-                </li>
-              ))}
-            </ol>
-            <div className="p-3 rounded-xl bg-green-500/10 border border-green-500/30 text-sm font-bold text-green-300">
-              答え：<RedMask>{example.answer}</RedMask>
-            </div>
+        <div className={`space-y-3 pt-3 border-t border-line ${open ? "" : "hidden print:block"}`}>
+          <p className="text-xs font-bold text-amber-400">【ステップ解法】</p>
+          <ol className="space-y-2">
+            {example.steps.map((st, i) => (
+              <li key={i} className="flex items-start gap-2.5 text-sm text-ink leading-relaxed">
+                <span className="shrink-0 w-5 h-5 rounded-full bg-raised text-amber-400 text-xs font-bold flex items-center justify-center mt-0.5">
+                  {i + 1}
+                </span>
+                <span><RichText text={st} /></span>
+              </li>
+            ))}
+          </ol>
+          <div className="p-3 rounded-xl bg-green-500/10 border border-green-500/30 text-sm font-bold text-green-300">
+            答え：<RedMask>{example.answer}</RedMask>
           </div>
-        )}
+        </div>
       </div>
     </section>
   );
